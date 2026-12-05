@@ -6,6 +6,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @Slf4j
 @RestControllerAdvice
@@ -33,6 +34,12 @@ public class GlobalExceptionHandler {
     public ApiResponse<Void> handleRateLimit(IllegalStateException ex) {
         log.warn("Service state error: {}", ex.getMessage());
         return ApiResponse.error(429, ex.getMessage());
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    public ApiResponse<Void> handleNotFound(NoResourceFoundException ex) {
+        return ApiResponse.error(404, "资源不存在: " + ex.getResourcePath());
     }
 
     @ExceptionHandler(Exception.class)
