@@ -50,7 +50,7 @@ flowchart TB
 - **后端**：Java 21、Spring Boot 3.4、MyBatis-Plus、WebFlux `WebClient`、Apache PDFBox、Knife4j（OpenAPI 3）
 - **存储与中间件**：MySQL 8、Redis 7、RabbitMQ 3.13、Qdrant
 - **模型接入**：Ollama（默认）及任意 OpenAI 兼容云端 API
-- **前端**：Spring Boot 静态托管的原生 HTML/CSS/JS（`src/main/resources/static`）
+- **前端**：Vue 3 + Element Plus（由 Spring Boot 静态托管于 `src/main/resources/static`，无需额外构建）
 
 ## 目录结构
 

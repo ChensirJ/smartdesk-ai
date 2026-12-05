@@ -3,203 +3,545 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>SmartDesk AI · 企业智能知识库与 Agent 协同平台</title>
+    <title>SmartDesk AI · 企业知识库与工单协同平台</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/element-plus@2.9.7/dist/index.css" />
     <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
-<div class="app-shell">
-    <!-- 左侧导航栏 -->
-    <aside class="sidebar">
-        <div class="brand">
-            <div class="brand-logo">SD</div>
-            <div>
-                <div class="brand-title">SmartDesk AI</div>
-                <div class="brand-sub">SpringBoot 3 · Ollama qwen3.5:4b</div>
-            </div>
-        </div>
-
-        <nav class="nav-list">
-            <button class="nav-item active" data-tab="chat">💬 智能对话 &amp; Agent</button>
-            <button class="nav-item" data-tab="knowledge">📚 RAG 知识库</button>
-            <button class="nav-item" data-tab="tickets">🎫 企业工单中心</button>
-            <button class="nav-item" data-tab="metrics">📊 AI 网关监控</button>
-        </nav>
-
-        <div class="sidebar-section">
-            <div class="section-header">
-                <span>历史会话</span>
-                <button id="btnNewChat" class="btn-ghost">+ 新建</button>
-            </div>
-            <div id="sessionList" class="session-list"></div>
-        </div>
-
-        <div class="sidebar-footer">
-            <a href="/doc.html" target="_blank" class="doc-link">🔗 Knife4j 接口文档</a>
-        </div>
-    </aside>
-
-    <!-- 主工作区 -->
-    <main class="main-area">
-        <!-- Tab 1: 智能对话 -->
-        <section id="tab-chat" class="tab-panel active">
-            <header class="panel-header">
-                <div>
-                    <h2>智能问答与 Agent 协同台</h2>
-                    <p class="muted">支持 SSE 流式输出 · 混合检索引用溯源 · Function Calling 工单编排 · 隐私脱敏路由</p>
+<div id="app" v-cloak>
+    <el-container class="layout-root">
+        <!-- 左侧导航栏 -->
+        <el-aside width="248px" class="layout-aside">
+            <div class="brand-bar">
+                <div class="brand-mark">
+                    <el-icon :size="18" color="#ffffff"><Cpu /></el-icon>
                 </div>
-                <div class="controls-row">
-                    <label>模式
-                        <select id="chatMode">
-                            <option value="AUTO" selected>AUTO（智能编排）</option>
-                            <option value="RAG">RAG（知识库问答）</option>
-                            <option value="AGENT">AGENT（工具调用）</option>
-                            <option value="DIRECT">DIRECT（纯对话）</option>
-                        </select>
-                    </label>
-                    <label>模型路由
-                        <select id="routePref">
-                            <option value="AUTO" selected>AUTO（智能路由）</option>
-                            <option value="LOCAL">LOCAL（本地 qwen3.5:4b）</option>
-                            <option value="CLOUD">CLOUD（云端+本地降级）</option>
-                        </select>
-                    </label>
+                <div class="brand-meta">
+                    <div class="brand-name">SmartDesk</div>
+                    <div class="brand-tag">Knowledge &amp; Agent</div>
                 </div>
-            </header>
-
-            <div class="quick-prompts">
-                <button class="pill" data-prompt="一线城市出差住宿报销标准和餐补是多少？">📘 查报销标准 (RAG)</button>
-                <button class="pill" data-prompt="帮我查一下工单 TK-20260001 的当前进度和处理人">🔍 查工单进度 (Agent)</button>
-                <button class="pill" data-prompt="帮我创建一个高优先级网络工单：MacBook 连公司 VPN 提示证书错误">🛠️ 自动建工单 (Agent)</button>
-                <button class="pill" data-prompt="我的手机号是13812345678，想咨询公司内部薪资保密制度">🔒 脱敏+隐私本地路由</button>
             </div>
 
-            <div id="chatMessages" class="chat-messages">
-                <div class="msg assistant">
-                    <div class="msg-bubble">
-                        你好！我是 <strong>SmartDesk AI</strong> 企业智能助手。你可以：<br/>
-                        1. 先在左侧 <strong>RAG 知识库</strong> 上传 <code>sample-docs/company-it-handbook.md</code>，再体验带页码引用的知识库问答；<br/>
-                        2. 直接点击上方快捷提示词，体验 <strong>Agent Function Calling</strong> 读写 MySQL 工单与敏感信息脱敏。
+            <el-menu
+                :default-active="activeTab"
+                class="nav-menu"
+                @select="handleTabChange"
+            >
+                <el-menu-item index="chat">
+                    <el-icon><ChatDotRound /></el-icon>
+                    <span>智能助手</span>
+                </el-menu-item>
+                <el-menu-item index="knowledge">
+                    <el-icon><Collection /></el-icon>
+                    <span>知识库管理</span>
+                </el-menu-item>
+                <el-menu-item index="tickets">
+                    <el-icon><Tickets /></el-icon>
+                    <span>工单中心</span>
+                </el-menu-item>
+                <el-menu-item index="metrics">
+                    <el-icon><DataAnalysis /></el-icon>
+                    <span>网关监控</span>
+                </el-menu-item>
+            </el-menu>
+
+            <div class="history-section">
+                <div class="history-header">
+                    <span>最近会话</span>
+                    <el-button link type="primary" size="small" @click="startNewChat">
+                        <el-icon><Plus /></el-icon> 新建
+                    </el-button>
+                </div>
+                <el-scrollbar class="history-scroll">
+                    <div
+                        v-for="s in sessions"
+                        :key="s.sessionId"
+                        class="history-item"
+                        :class="{ active: s.sessionId === currentSessionId }"
+                        @click="openSession(s.sessionId)"
+                    >
+                        <el-icon class="history-icon"><ChatLineSquare /></el-icon>
+                        <span class="history-title">{{ s.title }}</span>
+                    </div>
+                    <div v-if="!sessions.length" class="history-empty">暂无历史记录</div>
+                </el-scrollbar>
+            </div>
+
+            <div class="aside-footer">
+                <el-link href="/doc.html" target="_blank" type="info" :underline="false">
+                    <el-icon style="margin-right: 4px"><Document /></el-icon>
+                    OpenAPI 接口文档
+                </el-link>
+            </div>
+        </el-aside>
+
+        <!-- 右侧主内容区 -->
+        <el-container class="layout-main-wrap">
+            <!-- 1. 智能助手工作台 -->
+            <div v-show="activeTab === 'chat'" class="page-chat">
+                <div class="topbar">
+                    <div class="topbar-left">
+                        <h2 class="page-title">智能问答与工单协同</h2>
+                        <el-tag size="small" effect="plain" type="info">Local: qwen3.5:4b</el-tag>
+                    </div>
+                    <div class="topbar-right">
+                        <el-select v-model="chatMode" size="small" style="width: 152px">
+                            <el-option label="智能编排 (AUTO)" value="AUTO" />
+                            <el-option label="知识库问答 (RAG)" value="RAG" />
+                            <el-option label="工单工具 (AGENT)" value="AGENT" />
+                            <el-option label="直接对话 (DIRECT)" value="DIRECT" />
+                        </el-select>
+                        <el-select v-model="routePreference" size="small" style="width: 162px">
+                            <el-option label="自动路由 (AUTO)" value="AUTO" />
+                            <el-option label="仅本地模型 (LOCAL)" value="LOCAL" />
+                            <el-option label="云端优先+降级 (CLOUD)" value="CLOUD" />
+                        </el-select>
+                    </div>
+                </div>
+
+                <div ref="chatScrollRef" class="chat-body">
+                    <div class="chat-column">
+                        <!-- 空状态欢迎页 -->
+                        <div v-if="messages.length === 0" class="welcome-panel">
+                            <div class="welcome-title">有什么可以帮你处理？</div>
+                            <div class="welcome-sub">
+                                支持基于内部文档的引用溯源问答，以及直接查询或发起 IT / 报障工单。
+                            </div>
+                            <div class="starter-grid">
+                                <div
+                                    v-for="item in starterPrompts"
+                                    :key="item.label"
+                                    class="starter-card"
+                                    @click="useStarter(item.prompt)"
+                                >
+                                    <div class="starter-card-head">
+                                        <span class="starter-card-title">{{ item.label }}</span>
+                                        <el-tag size="small" effect="light" :type="item.tagType">{{ item.tag }}</el-tag>
+                                    </div>
+                                    <div class="starter-card-desc">{{ item.prompt }}</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 对话消息流 -->
+                        <div
+                            v-for="(msg, idx) in messages"
+                            :key="idx"
+                            class="msg-row"
+                            :class="msg.role"
+                        >
+                            <div class="msg-avatar" :class="msg.role">
+                                <el-icon v-if="msg.role === 'assistant'" :size="16"><Cpu /></el-icon>
+                                <el-icon v-else :size="16"><User /></el-icon>
+                            </div>
+
+                            <div class="msg-content-wrap">
+                                <!-- Agent 工具调用过程 -->
+                                <el-collapse
+                                    v-if="msg.toolEvents && msg.toolEvents.length"
+                                    class="tool-collapse"
+                                >
+                                    <el-collapse-item>
+                                        <template #title>
+                                            <el-icon style="margin-right: 6px; color: #2563eb"><Operation /></el-icon>
+                                            <span>已调用 {{ msg.toolEvents.length }} 个业务工具</span>
+                                        </template>
+                                        <div v-for="(te, tIdx) in msg.toolEvents" :key="tIdx" class="tool-detail">
+                                            <div class="tool-detail-name">
+                                                <el-tag size="small" effect="plain">{{ te.tool }}</el-tag>
+                                                <code class="tool-args">{{ JSON.stringify(te.arguments) }}</code>
+                                            </div>
+                                            <div class="tool-result">{{ te.resultPreview }}</div>
+                                        </div>
+                                    </el-collapse-item>
+                                </el-collapse>
+
+                                <!-- 正文气泡 -->
+                                <div class="msg-bubble" :class="msg.role">
+                                    <div
+                                        v-if="msg.role === 'assistant'"
+                                        class="markdown-body"
+                                        v-html="renderMarkdown(msg.content || (msg.streaming ? '正在生成回复...' : ''))"
+                                    ></div>
+                                    <div v-else class="user-text">{{ msg.content }}</div>
+                                </div>
+
+                                <!-- 引用溯源角标条 -->
+                                <div v-if="msg.citations && msg.citations.length" class="citation-strip">
+                                    <span class="citation-label">参考来源：</span>
+                                    <el-button
+                                        v-for="c in msg.citations"
+                                        :key="c.index"
+                                        size="small"
+                                        plain
+                                        class="citation-btn"
+                                        @click="openCitationDrawer(msg.citations, c.index)"
+                                    >
+                                        [{{ c.index }}] {{ c.fileName }} · P{{ c.pageNumber }}
+                                    </el-button>
+                                </div>
+
+                                <!-- 底层观测元信息 -->
+                                <div v-if="msg.meta" class="meta-bar">
+                                    <span>{{ msg.meta.model }}</span>
+                                    <el-divider direction="vertical" />
+                                    <span>{{ msg.meta.routeReason }}</span>
+                                    <el-divider direction="vertical" />
+                                    <span>TTFT {{ msg.meta.ttftMs }}ms</span>
+                                    <el-divider direction="vertical" />
+                                    <span>耗时 {{ msg.meta.totalLatencyMs }}ms</span>
+                                    <el-divider direction="vertical" />
+                                    <span>Trace {{ msg.meta.traceId }}</span>
+                                    <el-tag v-if="msg.meta.fallbackUsed" size="small" type="warning" effect="plain">已降级</el-tag>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 底部输入框 -->
+                <div class="composer-wrap">
+                    <div class="composer-box">
+                        <el-input
+                            v-model="chatInput"
+                            type="textarea"
+                            :autosize="{ minRows: 2, maxRows: 5 }"
+                            resize="none"
+                            placeholder="输入你的问题，按 Enter 发送，Shift + Enter 换行..."
+                            @keydown.enter.exact.prevent="sendMessage"
+                        />
+                        <div class="composer-actions">
+                            <span class="composer-hint">敏感信息（手机号、邮箱、身份证）将在发送前自动脱敏</span>
+                            <el-button
+                                type="primary"
+                                :loading="isStreaming"
+                                :disabled="!chatInput.trim()"
+                                @click="sendMessage"
+                            >
+                                <el-icon style="margin-right: 4px"><Promotion /></el-icon>
+                                发送
+                            </el-button>
+                        </div>
                     </div>
                 </div>
             </div>
 
-            <form id="chatForm" class="chat-input-bar">
-                <textarea id="chatInput" rows="2" placeholder="输入问题，按 Enter 发送（Shift+Enter 换行）..."></textarea>
-                <button type="submit" id="btnSend" class="btn-primary">发送</button>
-            </form>
-        </section>
-
-        <!-- Tab 2: RAG 知识库 -->
-        <section id="tab-knowledge" class="tab-panel">
-            <header class="panel-header">
-                <div>
-                    <h2>RAG 知识库管理（RabbitMQ 异步入库 + Qdrant 混合检索）</h2>
-                    <p class="muted">支持 PDF / Markdown / TXT 上传，SHA-256 幂等去重，后台异步切片并双写 MySQL + Qdrant</p>
+            <!-- 2. RAG 知识库管理 -->
+            <div v-show="activeTab === 'knowledge'" class="page-standard">
+                <div class="topbar">
+                    <div>
+                        <h2 class="page-title">知识库管理</h2>
+                        <div class="page-sub">上传文档后通过 RabbitMQ 异步切片并双写 Qdrant 向量库与 MySQL 全文索引</div>
+                    </div>
+                    <el-space>
+                        <el-button @click="searchDrawerVisible = true">
+                            <el-icon style="margin-right: 4px"><Search /></el-icon> 混合检索测试
+                        </el-button>
+                        <el-button type="primary" plain @click="loadDocuments">
+                            <el-icon style="margin-right: 4px"><Refresh /></el-icon> 刷新
+                        </el-button>
+                    </el-space>
                 </div>
-                <button id="btnRefreshDocs" class="btn-secondary">刷新状态</button>
-            </header>
 
-            <div class="card upload-card">
-                <input type="file" id="fileInput" accept=".pdf,.md,.txt" />
-                <select id="deptInput">
-                    <option value="ALL">全员可见 (ALL)</option>
-                    <option value="R&D">研发部 (R&amp;D)</option>
-                    <option value="FINANCE">财务部 (FINANCE)</option>
-                </select>
-                <button id="btnUpload" class="btn-primary">上传并异步入库</button>
-                <span id="uploadTip" class="muted"></span>
-            </div>
+                <div class="page-content">
+                    <el-card shadow="never" class="section-card">
+                        <div class="upload-row">
+                            <el-upload
+                                class="upload-area"
+                                drag
+                                :auto-upload="true"
+                                :show-file-list="false"
+                                :http-request="handleFileUpload"
+                                accept=".pdf,.md,.txt"
+                            >
+                                <el-icon class="el-icon--upload"><UploadFilled /></el-icon>
+                                <div class="el-upload__text">
+                                    将 PDF / Markdown / TXT 文件拖到此处，或 <em>点击上传</em>
+                                </div>
+                                <template #tip>
+                                    <div class="el-upload__tip">
+                                        支持 SHA-256 幂等去重，单文件最大 20MB；可上传项目内置的 <code>sample-docs/company-it-handbook.md</code> 测试
+                                    </div>
+                                </template>
+                            </el-upload>
+                            <div class="upload-opts">
+                                <div class="opt-label">可见部门范围</div>
+                                <el-select v-model="uploadDepartment" style="width: 180px">
+                                    <el-option label="全员可见 (ALL)" value="ALL" />
+                                    <el-option label="研发部 (R&D)" value="R&D" />
+                                    <el-option label="财务部 (FINANCE)" value="FINANCE" />
+                                </el-select>
+                            </div>
+                        </div>
+                    </el-card>
 
-            <div class="card">
-                <h3>已入库文档列表</h3>
-                <table class="data-table">
-                    <thead>
-                    <tr>
-                        <th>文件名</th>
-                        <th>类型</th>
-                        <th>部门</th>
-                        <th>状态</th>
-                        <th>切片数</th>
-                        <th>上传时间</th>
-                        <th>操作</th>
-                    </tr>
-                    </thead>
-                    <tbody id="docTableBody"></tbody>
-                </table>
-            </div>
-
-            <div class="card">
-                <h3>混合检索测试（Qdrant 向量 + MySQL ngram 全文 + RRF 融合）</h3>
-                <div class="search-row">
-                    <input type="text" id="ragQueryInput" placeholder="输入关键词或语义问题，例如：MacBook VPN 证书怎么解决" />
-                    <button id="btnRagSearch" class="btn-primary">检索 Top-4</button>
+                    <el-card shadow="never" class="section-card">
+                        <template #header>
+                            <div class="card-head">
+                                <span>已入库文档（{{ documents.length }}）</span>
+                            </div>
+                        </template>
+                        <el-table :data="documents" v-loading="loadingDocs" stripe>
+                            <el-table-column prop="fileName" label="文件名" min-width="220" show-overflow-tooltip />
+                            <el-table-column prop="fileType" label="格式" width="80">
+                                <template #default="{ row }">
+                                    <el-tag size="small" effect="plain" type="info">{{ row.fileType.toUpperCase() }}</el-tag>
+                                </template>
+                            </el-table-column>
+                            <el-table-column prop="department" label="部门" width="110" />
+                            <el-table-column prop="status" label="入库状态" width="130">
+                                <template #default="{ row }">
+                                    <el-tag :type="docStatusType(row.status)" size="small" effect="light">
+                                        {{ row.status }}
+                                    </el-tag>
+                                </template>
+                            </el-table-column>
+                            <el-table-column prop="chunkCount" label="切片数" width="90" align="center" />
+                            <el-table-column label="上传时间" width="180">
+                                <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
+                            </el-table-column>
+                            <el-table-column label="操作" width="100" fixed="right">
+                                <template #default="{ row }">
+                                    <el-button link type="danger" size="small" @click="deleteDoc(row)">删除</el-button>
+                                </template>
+                            </el-table-column>
+                        </el-table>
+                    </el-card>
                 </div>
-                <div id="ragSearchResults" class="search-results"></div>
             </div>
-        </section>
 
-        <!-- Tab 3: 工单中心 -->
-        <section id="tab-tickets" class="tab-panel">
-            <header class="panel-header">
-                <div>
-                    <h2>企业 IT / 客服工单中心</h2>
-                    <p class="muted">与 AI Agent 共享同一套 MySQL 工单表，支持对话自动建单与人工协同流转</p>
+            <!-- 3. 工单中心 -->
+            <div v-show="activeTab === 'tickets'" class="page-standard">
+                <div class="topbar">
+                    <div>
+                        <h2 class="page-title">企业工单中心</h2>
+                        <div class="page-sub">与 AI Agent 共享同一套业务表，对话创建的工单将实时同步至此</div>
+                    </div>
+                    <el-space>
+                        <el-button type="primary" @click="ticketDialogVisible = true">
+                            <el-icon style="margin-right: 4px"><Plus /></el-icon> 新建工单
+                        </el-button>
+                        <el-button @click="loadTickets">
+                            <el-icon style="margin-right: 4px"><Refresh /></el-icon> 刷新
+                        </el-button>
+                    </el-space>
                 </div>
-                <button id="btnRefreshTickets" class="btn-secondary">刷新工单</button>
-            </header>
 
-            <div class="card">
-                <table class="data-table">
-                    <thead>
-                    <tr>
-                        <th>工单号</th>
-                        <th>标题</th>
-                        <th>分类</th>
-                        <th>优先级</th>
-                        <th>状态</th>
-                        <th>处理人</th>
-                        <th>操作</th>
-                    </tr>
-                    </thead>
-                    <tbody id="ticketTableBody"></tbody>
-                </table>
-            </div>
-        </section>
+                <div class="page-content">
+                    <el-card shadow="never" class="section-card">
+                        <div class="filter-bar">
+                            <el-radio-group v-model="ticketFilter" size="small" @change="loadTickets">
+                                <el-radio-button label="ALL">全部</el-radio-button>
+                                <el-radio-button label="OPEN">待处理</el-radio-button>
+                                <el-radio-button label="IN_PROGRESS">处理中</el-radio-button>
+                                <el-radio-button label="RESOLVED">已解决</el-radio-button>
+                            </el-radio-group>
+                        </div>
 
-        <!-- Tab 4: AI 网关监控 -->
-        <section id="tab-metrics" class="tab-panel">
-            <header class="panel-header">
-                <div>
-                    <h2>AI 网关可观测与审计监控</h2>
-                    <p class="muted">实时追踪 TTFT 首字延迟、总耗时、Token 消耗、熔断降级状态与 TraceId 全链路日志</p>
+                        <el-table :data="tickets" v-loading="loadingTickets" stripe>
+                            <el-table-column prop="ticketNo" label="工单编号" width="145">
+                                <template #default="{ row }">
+                                    <code class="mono-code">{{ row.ticketNo }}</code>
+                                </template>
+                            </el-table-column>
+                            <el-table-column prop="title" label="标题" min-width="220" show-overflow-tooltip />
+                            <el-table-column prop="category" label="分类" width="120" />
+                            <el-table-column prop="priority" label="优先级" width="100">
+                                <template #default="{ row }">
+                                    <el-tag :type="priorityType(row.priority)" size="small" effect="plain">
+                                        {{ row.priority }}
+                                    </el-tag>
+                                </template>
+                            </el-table-column>
+                            <el-table-column prop="status" label="状态" width="115">
+                                <template #default="{ row }">
+                                    <el-tag :type="ticketStatusType(row.status)" size="small">
+                                        {{ row.status }}
+                                    </el-tag>
+                                </template>
+                            </el-table-column>
+                            <el-table-column prop="assignee" label="处理人" width="130" />
+                            <el-table-column label="操作" width="150" fixed="right">
+                                <template #default="{ row }">
+                                    <el-button
+                                        v-if="row.status === 'OPEN'"
+                                        link
+                                        type="primary"
+                                        size="small"
+                                        @click="changeTicketStatus(row.ticketNo, 'IN_PROGRESS')"
+                                    >接单</el-button>
+                                    <el-button
+                                        v-if="row.status !== 'RESOLVED'"
+                                        link
+                                        type="success"
+                                        size="small"
+                                        @click="changeTicketStatus(row.ticketNo, 'RESOLVED')"
+                                    >完成</el-button>
+                                </template>
+                            </el-table-column>
+                        </el-table>
+                    </el-card>
                 </div>
-                <button id="btnRefreshMetrics" class="btn-secondary">刷新指标</button>
-            </header>
-
-            <div id="metricsCards" class="metrics-grid"></div>
-
-            <div class="card">
-                <h3>最近调用审计日志（ai_audit_log）</h3>
-                <table class="data-table">
-                    <thead>
-                    <tr>
-                        <th>TraceId</th>
-                        <th>模型</th>
-                        <th>路由策略</th>
-                        <th>降级</th>
-                        <th>TTFT</th>
-                        <th>总耗时</th>
-                        <th>Tokens</th>
-                        <th>状态</th>
-                    </tr>
-                    </thead>
-                    <tbody id="auditTableBody"></tbody>
-                </table>
             </div>
-        </section>
-    </main>
+
+            <!-- 4. 网关监控 -->
+            <div v-show="activeTab === 'metrics'" class="page-standard">
+                <div class="topbar">
+                    <div>
+                        <h2 class="page-title">AI 网关监控与审计</h2>
+                        <div class="page-sub">监控模型路由、TTFT 首字延迟、Token 消耗与云端熔断状态</div>
+                    </div>
+                    <el-button @click="loadMetrics">
+                        <el-icon style="margin-right: 4px"><Refresh /></el-icon> 刷新数据
+                    </el-button>
+                </div>
+
+                <div class="page-content">
+                    <el-row :gutter="16" class="kpi-row">
+                        <el-col :xs="12" :sm="6">
+                            <el-card shadow="never" class="kpi-card">
+                                <el-statistic title="总调用次数" :value="metrics.totalRequests || 0" />
+                                <div class="kpi-sub">成功率 {{ metrics.successRate ?? 100 }}%</div>
+                            </el-card>
+                        </el-col>
+                        <el-col :xs="12" :sm="6">
+                            <el-card shadow="never" class="kpi-card">
+                                <el-statistic title="平均首字延迟 (TTFT)" :value="metrics.avgTtftMs || 0" suffix="ms" />
+                                <div class="kpi-sub">平均总耗时 {{ metrics.avgTotalLatencyMs || 0 }}ms</div>
+                            </el-card>
+                        </el-col>
+                        <el-col :xs="12" :sm="6">
+                            <el-card shadow="never" class="kpi-card">
+                                <el-statistic title="累计 Token 消耗" :value="metrics.totalTokens || 0" />
+                                <div class="kpi-sub">知识库 {{ metrics.documentCount || 0 }} 文档 / {{ metrics.chunkCount || 0 }} 切片</div>
+                            </el-card>
+                        </el-col>
+                        <el-col :xs="12" :sm="6">
+                            <el-card shadow="never" class="kpi-card">
+                                <div class="kpi-custom-title">云端熔断状态</div>
+                                <div class="kpi-custom-val">
+                                    <el-tag :type="metrics.cloudCircuitOpen ? 'danger' : 'success'" effect="light">
+                                        {{ metrics.cloudCircuitOpen ? '已熔断（本地兜底中）' : '正常闭合' }}
+                                    </el-tag>
+                                </div>
+                                <div class="kpi-sub">本地模型：{{ metrics.activeLocalModel || 'qwen3.5:4b' }}</div>
+                            </el-card>
+                        </el-col>
+                    </el-row>
+
+                    <el-card shadow="never" class="section-card">
+                        <template #header>
+                            <span>近期调用审计日志</span>
+                        </template>
+                        <el-table :data="metrics.recentLogs || []" stripe size="small">
+                            <el-table-column prop="traceId" label="TraceId" width="150">
+                                <template #default="{ row }"><code class="mono-code">{{ row.traceId }}</code></template>
+                            </el-table-column>
+                            <el-table-column prop="modelName" label="模型" width="130" />
+                            <el-table-column prop="routeReason" label="路由策略" min-width="190" />
+                            <el-table-column label="降级" width="75" align="center">
+                                <template #default="{ row }">
+                                    <el-tag v-if="row.fallbackUsed" size="small" type="warning">是</el-tag>
+                                    <span v-else class="muted-dash">-</span>
+                                </template>
+                            </el-table-column>
+                            <el-table-column label="TTFT" width="90">
+                                <template #default="{ row }">{{ row.ttftMs }} ms</template>
+                            </el-table-column>
+                            <el-table-column label="总耗时" width="95">
+                                <template #default="{ row }">{{ row.totalLatencyMs }} ms</template>
+                            </el-table-column>
+                            <el-table-column label="Tokens" width="90">
+                                <template #default="{ row }">{{ (row.promptTokens || 0) + (row.completionTokens || 0) }}</template>
+                            </el-table-column>
+                            <el-table-column label="状态" width="80">
+                                <template #default="{ row }">
+                                    <el-tag :type="row.success ? 'success' : 'danger'" size="small">
+                                        {{ row.success ? '成功' : '失败' }}
+                                    </el-tag>
+                                </template>
+                            </el-table-column>
+                        </el-table>
+                    </el-card>
+                </div>
+            </div>
+        </el-container>
+    </el-container>
+
+    <!-- 引用溯源抽屉 -->
+    <el-drawer v-model="citationDrawerVisible" title="知识库引用原文" size="460px">
+        <div
+            v-for="c in activeCitations"
+            :key="c.index"
+            class="drawer-citation-card"
+            :class="{ highlighted: c.index === highlightedCitationIndex }"
+        >
+            <div class="drawer-citation-head">
+                <strong>[{{ c.index }}] {{ c.fileName }}</strong>
+                <el-tag size="small" type="info" effect="plain">第 {{ c.pageNumber }} 页 · 相关度 {{ c.score }}</el-tag>
+            </div>
+            <div class="drawer-citation-body">{{ c.snippet }}</div>
+        </div>
+    </el-drawer>
+
+    <!-- 混合检索测试抽屉 -->
+    <el-drawer v-model="searchDrawerVisible" title="混合检索调试（Qdrant 向量 + MySQL 全文）" size="520px">
+        <div class="drawer-search-bar">
+            <el-input
+                v-model="ragQuery"
+                placeholder="输入检索问题，例如：MacBook VPN 证书怎么解决"
+                clearable
+                @keyup.enter="runHybridSearch"
+            />
+            <el-button type="primary" :loading="searchingRag" @click="runHybridSearch">检索</el-button>
+        </div>
+        <el-empty v-if="!ragSearchResults.length && !searchingRag" description="输入关键词测试 RRF 混合召回效果" />
+        <div v-for="c in ragSearchResults" :key="c.index" class="drawer-citation-card">
+            <div class="drawer-citation-head">
+                <strong>[{{ c.index }}] {{ c.fileName }}</strong>
+                <el-tag size="small" type="success" effect="plain">第 {{ c.pageNumber }} 页 · Score {{ c.score }}</el-tag>
+            </div>
+            <div class="drawer-citation-body">{{ c.snippet }}</div>
+        </div>
+    </el-drawer>
+
+    <!-- 新建工单弹窗 -->
+    <el-dialog v-model="ticketDialogVisible" title="新建工单" width="480px">
+        <el-form :model="newTicketForm" label-width="76px">
+            <el-form-item label="标题" required>
+                <el-input v-model="newTicketForm.title" placeholder="简洁描述遇到的问题" />
+            </el-form-item>
+            <el-form-item label="分类">
+                <el-select v-model="newTicketForm.category" style="width: 100%">
+                    <el-option label="IT 支持 (IT_SUPPORT)" value="IT_SUPPORT" />
+                    <el-option label="网络/VPN (NETWORK)" value="NETWORK" />
+                    <el-option label="权限申请 (ACCESS)" value="ACCESS" />
+                    <el-option label="财务系统 (FINANCE_SYS)" value="FINANCE_SYS" />
+                </el-select>
+            </el-form-item>
+            <el-form-item label="优先级">
+                <el-select v-model="newTicketForm.priority" style="width: 100%">
+                    <el-option label="低 (LOW)" value="LOW" />
+                    <el-option label="中 (MEDIUM)" value="MEDIUM" />
+                    <el-option label="高 (HIGH)" value="HIGH" />
+                    <el-option label="紧急 (URGENT)" value="URGENT" />
+                </el-select>
+            </el-form-item>
+            <el-form-item label="详细说明" required>
+                <el-input v-model="newTicketForm.description" type="textarea" :rows="3" placeholder="补充现象、报错信息或所需权限" />
+            </el-form-item>
+        </el-form>
+        <template #footer>
+            <el-button @click="ticketDialogVisible = false">取消</el-button>
+            <el-button type="primary" :loading="creatingTicket" @click="submitNewTicket">提交工单</el-button>
+        </template>
+    </el-dialog>
 </div>
 
+<script src="https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.global.prod.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/element-plus@2.9.7/dist/index.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@element-plus/icons-vue@2.3.1/dist/index.iife.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@15.0.7/marked.min.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

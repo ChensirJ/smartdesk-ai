@@ -50,7 +50,7 @@ flowchart TB
 - **Backend**: Java 21, Spring Boot 3.4, MyBatis-Plus, WebFlux `WebClient`, Apache PDFBox, Knife4j (OpenAPI 3)
 - **Storage & Middleware**: MySQL 8, Redis 7, RabbitMQ 3.13, Qdrant
 - **LLM Runtime**: Ollama (default) and/or any OpenAI-compatible endpoint
-- **Frontend**: Static HTML/CSS/JS served directly by Spring Boot (`src/main/resources/static`)
+- **Frontend**: Vue 3 + Element Plus served directly by Spring Boot (`src/main/resources/static`)
 
 ## Project Structure
 
