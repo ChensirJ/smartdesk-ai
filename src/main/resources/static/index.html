@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SmartDesk AI · 企业智能知识库与 Agent 协同平台</title>
+    <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+<div class="app-shell">
+    <!-- 左侧导航栏 -->
+    <aside class="sidebar">
+        <div class="brand">
+            <div class="brand-logo">SD</div>
+            <div>
+                <div class="brand-title">SmartDesk AI</div>
+                <div class="brand-sub">SpringBoot 3 · Ollama qwen3.5:4b</div>
+            </div>
+        </div>
+
+        <nav class="nav-list">
+            <button class="nav-item active" data-tab="chat">💬 智能对话 &amp; Agent</button>
+            <button class="nav-item" data-tab="knowledge">📚 RAG 知识库</button>
+            <button class="nav-item" data-tab="tickets">🎫 企业工单中心</button>
+            <button class="nav-item" data-tab="metrics">📊 AI 网关监控</button>
+        </nav>
+
+        <div class="sidebar-section">
+            <div class="section-header">
+                <span>历史会话</span>
+                <button id="btnNewChat" class="btn-ghost">+ 新建</button>
+            </div>
+            <div id="sessionList" class="session-list"></div>
+        </div>
+
+        <div class="sidebar-footer">
+            <a href="/doc.html" target="_blank" class="doc-link">🔗 Knife4j 接口文档</a>
+        </div>
+    </aside>
+
+    <!-- 主工作区 -->
+    <main class="main-area">
+        <!-- Tab 1: 智能对话 -->
+        <section id="tab-chat" class="tab-panel active">
+            <header class="panel-header">
+                <div>
+                    <h2>智能问答与 Agent 协同台</h2>
+                    <p class="muted">支持 SSE 流式输出 · 混合检索引用溯源 · Function Calling 工单编排 · 隐私脱敏路由</p>
+                </div>
+                <div class="controls-row">
+                    <label>模式
+                        <select id="chatMode">
+                            <option value="AUTO" selected>AUTO（智能编排）</option>
+                            <option value="RAG">RAG（知识库问答）</option>
+                            <option value="AGENT">AGENT（工具调用）</option>
+                            <option value="DIRECT">DIRECT（纯对话）</option>
+                        </select>
+                    </label>
+                    <label>模型路由
+                        <select id="routePref">
+                            <option value="AUTO" selected>AUTO（智能路由）</option>
+                            <option value="LOCAL">LOCAL（本地 qwen3.5:4b）</option>
+                            <option value="CLOUD">CLOUD（云端+本地降级）</option>
+                        </select>
+                    </label>
+                </div>
+            </header>
+
+            <div class="quick-prompts">
+                <button class="pill" data-prompt="一线城市出差住宿报销标准和餐补是多少？">📘 查报销标准 (RAG)</button>
+                <button class="pill" data-prompt="帮我查一下工单 TK-20260001 的当前进度和处理人">🔍 查工单进度 (Agent)</button>
+                <button class="pill" data-prompt="帮我创建一个高优先级网络工单：MacBook 连公司 VPN 提示证书错误">🛠️ 自动建工单 (Agent)</button>
+                <button class="pill" data-prompt="我的手机号是13812345678，想咨询公司内部薪资保密制度">🔒 脱敏+隐私本地路由</button>
+            </div>
+
+            <div id="chatMessages" class="chat-messages">
+                <div class="msg assistant">
+                    <div class="msg-bubble">
+                        你好！我是 <strong>SmartDesk AI</strong> 企业智能助手。你可以：<br/>
+                        1. 先在左侧 <strong>RAG 知识库</strong> 上传 <code>sample-docs/company-it-handbook.md</code>，再体验带页码引用的知识库问答；<br/>
+                        2. 直接点击上方快捷提示词，体验 <strong>Agent Function Calling</strong> 读写 MySQL 工单与敏感信息脱敏。
+                    </div>
+                </div>
+            </div>
+
+            <form id="chatForm" class="chat-input-bar">
+                <textarea id="chatInput" rows="2" placeholder="输入问题，按 Enter 发送（Shift+Enter 换行）..."></textarea>
+                <button type="submit" id="btnSend" class="btn-primary">发送</button>
+            </form>
+        </section>
+
+        <!-- Tab 2: RAG 知识库 -->
+        <section id="tab-knowledge" class="tab-panel">
+            <header class="panel-header">
+                <div>
+                    <h2>RAG 知识库管理（RabbitMQ 异步入库 + Qdrant 混合检索）</h2>
+                    <p class="muted">支持 PDF / Markdown / TXT 上传，SHA-256 幂等去重，后台异步切片并双写 MySQL + Qdrant</p>
+                </div>
+                <button id="btnRefreshDocs" class="btn-secondary">刷新状态</button>
+            </header>
+
+            <div class="card upload-card">
+                <input type="file" id="fileInput" accept=".pdf,.md,.txt" />
+                <select id="deptInput">
+                    <option value="ALL">全员可见 (ALL)</option>
+                    <option value="R&D">研发部 (R&amp;D)</option>
+                    <option value="FINANCE">财务部 (FINANCE)</option>
+                </select>
+                <button id="btnUpload" class="btn-primary">上传并异步入库</button>
+                <span id="uploadTip" class="muted"></span>
+            </div>
+
+            <div class="card">
+                <h3>已入库文档列表</h3>
+                <table class="data-table">
+                    <thead>
+                    <tr>
+                        <th>文件名</th>
+                        <th>类型</th>
+                        <th>部门</th>
+                        <th>状态</th>
+                        <th>切片数</th>
+                        <th>上传时间</th>
+                        <th>操作</th>
+                    </tr>
+                    </thead>
+                    <tbody id="docTableBody"></tbody>
+                </table>
+            </div>
+
+            <div class="card">
+                <h3>混合检索测试（Qdrant 向量 + MySQL ngram 全文 + RRF 融合）</h3>
+                <div class="search-row">
+                    <input type="text" id="ragQueryInput" placeholder="输入关键词或语义问题，例如：MacBook VPN 证书怎么解决" />
+                    <button id="btnRagSearch" class="btn-primary">检索 Top-4</button>
+                </div>
+                <div id="ragSearchResults" class="search-results"></div>
+            </div>
+        </section>
+
+        <!-- Tab 3: 工单中心 -->
+        <section id="tab-tickets" class="tab-panel">
+            <header class="panel-header">
+                <div>
+                    <h2>企业 IT / 客服工单中心</h2>
+                    <p class="muted">与 AI Agent 共享同一套 MySQL 工单表，支持对话自动建单与人工协同流转</p>
+                </div>
+                <button id="btnRefreshTickets" class="btn-secondary">刷新工单</button>
+            </header>
+
+            <div class="card">
+                <table class="data-table">
+                    <thead>
+                    <tr>
+                        <th>工单号</th>
+                        <th>标题</th>
+                        <th>分类</th>
+                        <th>优先级</th>
+                        <th>状态</th>
+                        <th>处理人</th>
+                        <th>操作</th>
+                    </tr>
+                    </thead>
+                    <tbody id="ticketTableBody"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- Tab 4: AI 网关监控 -->
+        <section id="tab-metrics" class="tab-panel">
+            <header class="panel-header">
+                <div>
+                    <h2>AI 网关可观测与审计监控</h2>
+                    <p class="muted">实时追踪 TTFT 首字延迟、总耗时、Token 消耗、熔断降级状态与 TraceId 全链路日志</p>
+                </div>
+                <button id="btnRefreshMetrics" class="btn-secondary">刷新指标</button>
+            </header>
+
+            <div id="metricsCards" class="metrics-grid"></div>
+
+            <div class="card">
+                <h3>最近调用审计日志（ai_audit_log）</h3>
+                <table class="data-table">
+                    <thead>
+                    <tr>
+                        <th>TraceId</th>
+                        <th>模型</th>
+                        <th>路由策略</th>
+                        <th>降级</th>
+                        <th>TTFT</th>
+                        <th>总耗时</th>
+                        <th>Tokens</th>
+                        <th>状态</th>
+                    </tr>
+                    </thead>
+                    <tbody id="auditTableBody"></tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,78 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: smartdesk-ai
+  datasource:
+    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/smartdesk_ai?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
+    username: ${MYSQL_USER:root}
+    password: ${MYSQL_PASSWORD:root}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 3s
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:guest}
+    password: ${RABBITMQ_PASS:guest}
+    listener:
+      simple:
+        acknowledge-mode: manual
+        prefetch: 2
+        retry:
+          enabled: true
+          max-attempts: 3
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 20MB
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto
+
+smartdesk:
+  ai:
+    # 默认主路由：local (本地 Ollama qwen3.5:4b) 或 cloud (配置 CLOUD_API_KEY 后优先云端，失败自动降级本地)
+    default-route: ${AI_DEFAULT_ROUTE:local}
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+      chat-model: ${OLLAMA_CHAT_MODEL:qwen3.5:4b}
+      # 默认直接复用 qwen3.5:4b 做向量化，无需额外下载；如已 pull nomic-embed-text 可改为 nomic-embed-text
+      embedding-model: ${OLLAMA_EMBED_MODEL:qwen3.5:4b}
+      timeout-seconds: 120
+    cloud:
+      enabled: ${CLOUD_AI_ENABLED:false}
+      # 兼容阿里云百炼通义千问 / DeepSeek / OpenAI 等所有 OpenAI 协议接口
+      base-url: ${CLOUD_AI_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
+      api-key: ${CLOUD_AI_API_KEY:}
+      chat-model: ${CLOUD_AI_MODEL:qwen-plus}
+      timeout-seconds: 30
+    circuit-breaker:
+      failure-threshold: 3
+      open-seconds: 60
+    rate-limit:
+      qps-per-user: 5
+      daily-token-limit: 100000
+    rag:
+      qdrant-url: ${QDRANT_URL:http://localhost:6333}
+      collection-name: smartdesk_knowledge
+      storage-dir: ${RAG_STORAGE_DIR:./data/uploads}
+      chunk-size: 420
+      chunk-overlap: 80
+      top-k: 4
+      min-score: 0.25
+
+logging:
+  pattern:
+    console: "%d{HH:mm:ss.SSS} [%thread] %-5level [traceId=%X{traceId:-NONE}] %logger{36} - %msg%n"
