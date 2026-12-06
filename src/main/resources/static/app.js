@@ -89,6 +89,9 @@ const app = createApp({
         const filteredTickets = computed(() => {
             const kw = ticketSearch.value.trim().toLowerCase();
             return (tickets.value || []).filter(t => {
+                if (ticketFilter.value !== 'ALL' && t.status !== ticketFilter.value) {
+                    return false;
+                }
                 if (ticketCategoryFilter.value !== 'ALL' && t.category !== ticketCategoryFilter.value) {
                     return false;
                 }
@@ -313,11 +316,11 @@ const app = createApp({
             }
         };
 
-        // 工单逻辑
+        // 工单逻辑（拉取全量工单以保证顶部统计卡始终准确，状态与分类在前端即时筛选）
         const loadTickets = async () => {
             loadingTickets.value = true;
             try {
-                const res = await fetch(`/api/tickets?status=${ticketFilter.value}`).then(r => r.json());
+                const res = await fetch('/api/tickets?status=ALL').then(r => r.json());
                 tickets.value = res.data || [];
             } finally {
                 loadingTickets.value = false;
