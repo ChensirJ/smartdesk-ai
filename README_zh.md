@@ -170,6 +170,33 @@ python3 scripts/perf_test.py --base-url http://localhost:8080
 python3 scripts/perf_test.py --base-url http://localhost:8080 --with-ratelimit
 ```
 
+### 基准测试结果
+
+**测试环境**
+- 硬件配置：Apple MacBook Air（M5，16GB 统一内存，512GB SSD）
+- 运行环境：Java 21、Spring Boot 3.4.3、Ollama（`qwen3.5:4b`）
+- 依赖中间件：同机 Docker Compose 部署（MySQL 8 `innodb-buffer-pool-size=128M`、Redis 7 `maxmemory=128M`、RabbitMQ 3.13、Qdrant v1.12.5）
+
+**JUnit 5 并发基准测试（Java 21 虚拟线程）**
+
+| 测试项 | 并发请求数 | 总耗时 | 吞吐量 | P50 | P99 |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `DesensitizeUtil.mask`（敏感信息脱敏） | 10,000 | 186 ms | 53,763 ops/s | 50 µs | 1.2 ms |
+| `LlmGatewayService`（并发路由与熔断降级） | 500 | 48 ms | 10,417 ops/s | 553 µs | 17.1 ms |
+| `TextChunkerService.chunk`（~50KB 文档切片） | 100 | 30 ms | 3,333 ops/s | 845 µs | 12.7 ms |
+
+**HTTP 接口压测结果（`scripts/perf_test.py`）**
+
+| 接口 | 总请求数 | 并发数 | 成功数 | QPS | 平均耗时 | P50 | P95 | P99 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `GET /api/knowledge/documents` | 100 | 20 | 100/100 | 2,123.7 | 8.5 ms | 8.3 ms | 12.4 ms | 14.7 ms |
+| `GET /api/tickets` | 200 | 20 | 200/200 | 1,512.8 | 12.6 ms | 9.0 ms | 44.7 ms | 49.9 ms |
+| `GET /api/metrics/overview` | 100 | 20 | 100/100 | 1,107.5 | 16.7 ms | 15.9 ms | 28.0 ms | 34.8 ms |
+| `GET /api/knowledge/search` | 40 | 8 | 40/40 | 9.4 | 849.7 ms | 15.5 ms | 4,183.2 ms | 4,183.8 ms |
+
+- **突发限流验证（`qps-per-user=5`，12 并发请求 `/api/chat/stream`）**：成功拦截 `7/12` 次超额请求，Redis + Lua 原子限流按预期生效。
+- 关于 `/api/knowledge/search` 长尾延迟说明：P50 为 `15.5 ms`，P95/P99 偏高是因为当前仅部署了纯对话模型 `qwen3.5:4b`，检索时每次会先探测 Ollama `/api/embed` 再降级到本地哈希向量；配置专用向量模型（如 `nomic-embed-text`）后可消除探测开销。
+
 ## 开源协议
 
 MIT

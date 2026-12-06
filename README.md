@@ -170,6 +170,33 @@ python3 scripts/perf_test.py --base-url http://localhost:8080
 python3 scripts/perf_test.py --base-url http://localhost:8080 --with-ratelimit
 ```
 
+### Sample Benchmark Results
+
+**Test Environment**
+- Hardware: Apple MacBook Air (M5, 16GB unified memory, 512GB SSD)
+- Runtime: Java 21, Spring Boot 3.4.3, Ollama (`qwen3.5:4b`)
+- Infrastructure: Docker Compose on the same host (MySQL 8 with `128M` InnoDB buffer pool, Redis 7 with `128M` maxmemory, RabbitMQ 3.13, Qdrant v1.12.5)
+
+**JUnit 5 Concurrency Benchmarks (Java 21 Virtual Threads)**
+
+| Benchmark | Ops | Elapsed | Throughput | P50 | P99 |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `DesensitizeUtil.mask` | 10,000 | 186 ms | 53,763 ops/s | 50 µs | 1.2 ms |
+| `LlmGatewayService` concurrent fallback | 500 | 48 ms | 10,417 ops/s | 553 µs | 17.1 ms |
+| `TextChunkerService.chunk` (~50KB doc) | 100 | 30 ms | 3,333 ops/s | 845 µs | 12.7 ms |
+
+**HTTP Endpoint Load Test (`scripts/perf_test.py`)**
+
+| Endpoint | Requests | Concurrency | Success | QPS | Avg | P50 | P95 | P99 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `GET /api/knowledge/documents` | 100 | 20 | 100/100 | 2,123.7 | 8.5 ms | 8.3 ms | 12.4 ms | 14.7 ms |
+| `GET /api/tickets` | 200 | 20 | 200/200 | 1,512.8 | 12.6 ms | 9.0 ms | 44.7 ms | 49.9 ms |
+| `GET /api/metrics/overview` | 100 | 20 | 100/100 | 1,107.5 | 16.7 ms | 15.9 ms | 28.0 ms | 34.8 ms |
+| `GET /api/knowledge/search` | 40 | 8 | 40/40 | 9.4 | 849.7 ms | 15.5 ms | 4,183.2 ms | 4,183.8 ms |
+
+- **Rate Limiting Burst (`qps-per-user=5`, 12 concurrent requests to `/api/chat/stream`)**: 7/12 requests rejected by the Redis + Lua limiter as expected.
+- Note on `/api/knowledge/search`: P50 is `15.5 ms`; the P95/P99 tail reflects Ollama `/api/embed` probe overhead before falling back when only a chat model (`qwen3.5:4b`) is configured. Using a dedicated embedding model (e.g. `nomic-embed-text`) avoids fallback retries.
+
 ## License
 
 MIT
