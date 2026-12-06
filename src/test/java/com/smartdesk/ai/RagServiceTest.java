@@ -97,4 +97,16 @@ class RagServiceTest {
         );
         assertThrows(IllegalArgumentException.class, () -> ragService.uploadDocument(exeFile, "ALL"));
     }
+
+    @Test
+    void shouldRejectFakePdfWithInvalidMagicBytes() {
+        MockMultipartFile fakePdf = new MockMultipartFile(
+                "file", "fake.pdf", "application/pdf", "not-a-real-pdf-binary".getBytes()
+        );
+        IllegalArgumentException ex = assertThrows(
+                IllegalArgumentException.class,
+                () -> ragService.uploadDocument(fakePdf, "ALL")
+        );
+        assertTrue(ex.getMessage().contains("魔数校验"));
+    }
 }

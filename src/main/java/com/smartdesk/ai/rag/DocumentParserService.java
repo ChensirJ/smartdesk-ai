@@ -2,6 +2,7 @@ package com.smartdesk.ai.rag;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
@@ -18,8 +19,11 @@ import java.util.List;
  * 多格式文档解析器（支持 PDF 按页解析、Markdown、TXT）
  * 保留页码信息以支撑页码级引用溯源
  */
+@Slf4j
 @Service
 public class DocumentParserService {
+
+    private static final int MAX_PDF_PAGES = 200;
 
     @Data
     @AllArgsConstructor
@@ -41,6 +45,10 @@ public class DocumentParserService {
         try (PDDocument document = Loader.loadPDF(file)) {
             PDFTextStripper stripper = new PDFTextStripper();
             int totalPages = document.getNumberOfPages();
+            if (totalPages > MAX_PDF_PAGES) {
+                log.warn("PDF 页数 ({}) 超过安全上限 ({})，已截断处理以防止资源耗尽: {}", totalPages, MAX_PDF_PAGES, file.getName());
+                totalPages = MAX_PDF_PAGES;
+            }
             for (int page = 1; page <= totalPages; page++) {
                 stripper.setStartPage(page);
                 stripper.setEndPage(page);

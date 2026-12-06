@@ -163,9 +163,13 @@ const app = createApp({
         const renderMarkdown = (text) => {
             if (!text) return '';
             try {
-                return marked.parse(text, { breaks: true });
+                const rawHtml = marked.parse(text, { breaks: true });
+                if (typeof DOMPurify !== 'undefined') {
+                    return DOMPurify.sanitize(rawHtml);
+                }
+                return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
             } catch {
-                return text;
+                return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
             }
         };
 

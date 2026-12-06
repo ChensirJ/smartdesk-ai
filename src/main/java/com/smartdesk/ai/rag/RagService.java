@@ -49,6 +49,9 @@ public class RagService {
         }
 
         byte[] bytes = file.getBytes();
+        if ("pdf".equals(fileType) && !hasPdfMagicHeader(bytes)) {
+            throw new IllegalArgumentException("非法 PDF 文件：文件头魔数校验失败");
+        }
         String fileHash = sha256(bytes);
 
         // SHA-256 幂等去重校验
@@ -202,6 +205,11 @@ public class RagService {
             Files.deleteIfExists(Paths.get(doc.getStoragePath()));
         } catch (IOException ignored) {
         }
+    }
+
+    private boolean hasPdfMagicHeader(byte[] bytes) {
+        return bytes != null && bytes.length >= 5
+                && bytes[0] == '%' && bytes[1] == 'P' && bytes[2] == 'D' && bytes[3] == 'F' && bytes[4] == '-';
     }
 
     private String extractExtension(String filename) {

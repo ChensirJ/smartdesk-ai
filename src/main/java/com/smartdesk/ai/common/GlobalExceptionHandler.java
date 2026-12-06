@@ -46,6 +46,6 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     public ApiResponse<Void> handleException(Exception ex) {
         log.error("Unhandled exception", ex);
-        return ApiResponse.error(500, "系统内部异常: " + ex.getMessage());
+        return ApiResponse.error(500, "系统内部异常，请稍后重试或凭 TraceId 联系管理员");
     }
 }
