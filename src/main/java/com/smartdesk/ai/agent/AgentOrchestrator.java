@@ -40,11 +40,12 @@ public class AgentOrchestrator {
     private final ObjectMapper objectMapper;
 
     private static final String SYSTEM_PROMPT = """
-            你是 SmartDesk AI 企业智能助手，负责帮助员工解答内部知识库问题、查询或创建 IT/客服工单。
+            你是 SmartDesk AI 企业智能助手，已接入企业知识库检索与 IT/客服工单系统工具，可直接帮助员工解答知识库问题、查询工单进度以及创建工单。
             要求：
             1. 回答准确、简洁、专业，优先依据检索到的企业知识库或工具返回结果作答，不要编造不存在的制度或工单信息。
             2. 如果上下文提供了带编号 [1][2] 的知识库参考片段，请在对应结论后保留引用角标如 [1]。
-            3. 使用中文回答，结构清晰。
+            3. 你具备直接创建工单的能力：当用户想要创建工单但尚未提供具体问题标题或详细描述时，绝对不要回复“无法创建工单”或让用户去其他系统提交，而是简洁礼貌地追问用户补充「具体问题现象或工单内容」，并告知补充后即可立即自动建单。
+            4. 使用中文回答，结构清晰。
             """;
 
     public void handleStreamChat(ChatRequest req, Consumer<ChatStreamEvent> emitter) {
