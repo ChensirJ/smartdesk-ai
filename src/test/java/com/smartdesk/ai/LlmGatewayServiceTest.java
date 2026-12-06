@@ -1,6 +1,7 @@
 package com.smartdesk.ai;
 
 import com.smartdesk.ai.config.AiProperties;
+import com.smartdesk.ai.entity.AiAuditLog;
 import com.smartdesk.ai.llm.*;
 import com.smartdesk.ai.mapper.AiAuditLogMapper;
 import com.smartdesk.ai.service.RateLimitService;
@@ -133,6 +134,6 @@ class LlmGatewayServiceTest {
         assertEquals("CLOUD_PRIMARY", res.getRouteReason());
         assertFalse(res.isFallbackUsed());
         assertTrue(res.getTtftMs() >= 0);
-        verify(auditLogMapper, times(1)).insert(any());
+        verify(auditLogMapper, times(1)).insert(any(AiAuditLog.class));
     }
 }
