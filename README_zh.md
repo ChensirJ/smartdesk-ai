@@ -4,6 +4,20 @@
 
 SmartDesk AI 是一个基于 Spring Boot 3 的企业内部知识库问答与工单助手后端项目，整合了多模型网关、异步 RAG 知识库流水线、Agent 工具调用以及内置 Web 控制台。
 
+## 界面预览
+
+### 智能助手（SSE 流式对话、RAG 引用溯源与 Agent 工具调用）
+![智能助手](./docs/images/chat.png)
+
+### 知识库管理（异步切片入库与索引状态）
+![知识库管理](./docs/images/knowledge.png)
+
+### 企业工单中心
+![企业工单中心](./docs/images/tickets.png)
+
+### AI 网关监控与调用审计
+![AI 网关监控](./docs/images/metrics.png)
+
 ## 主要功能
 
 - **多模型网关与治理**

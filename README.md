@@ -4,6 +4,20 @@
 
 SmartDesk AI is a Java backend service for internal knowledge base Q&A and IT/support ticket automation. Built with Spring Boot 3, it combines a multi-model LLM gateway, an asynchronous RAG pipeline, and function-calling agents, with a lightweight web console included.
 
+## Screenshots
+
+### Chat Workbench (SSE Streaming, RAG Citations & Agent Tool Calling)
+![Chat Workbench](./docs/images/chat.png)
+
+### Knowledge Base Management (Async Ingestion & Chunk Indexing)
+![Knowledge Base](./docs/images/knowledge.png)
+
+### Ticket Center
+![Ticket Center](./docs/images/tickets.png)
+
+### AI Gateway Metrics & Audit Logs
+![Gateway Metrics](./docs/images/metrics.png)
+
 ## Features
 
 - **Multi-Model LLM Gateway**
