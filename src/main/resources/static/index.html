@@ -329,41 +329,109 @@
                 </div>
 
                 <div class="page-content">
+                    <!-- 工单概览统计条 -->
+                    <el-row :gutter="16" class="kpi-row">
+                        <el-col :xs="12" :sm="6">
+                            <el-card shadow="never" class="kpi-card">
+                                <el-statistic title="工单总数" :value="ticketStats.total" />
+                                <div class="kpi-sub">解决率 {{ ticketStats.resolveRate }}%</div>
+                            </el-card>
+                        </el-col>
+                        <el-col :xs="12" :sm="6">
+                            <el-card shadow="never" class="kpi-card">
+                                <el-statistic title="待处理 (OPEN)" :value="ticketStats.open" />
+                                <div class="kpi-sub">等待值班人员接单</div>
+                            </el-card>
+                        </el-col>
+                        <el-col :xs="12" :sm="6">
+                            <el-card shadow="never" class="kpi-card">
+                                <el-statistic title="处理中 (IN_PROGRESS)" :value="ticketStats.inProgress" />
+                                <div class="kpi-sub">当前跟进中的工单</div>
+                            </el-card>
+                        </el-col>
+                        <el-col :xs="12" :sm="6">
+                            <el-card shadow="never" class="kpi-card">
+                                <el-statistic title="已解决 (RESOLVED)" :value="ticketStats.resolved" />
+                                <div class="kpi-sub">高优先级未结 {{ ticketStats.highOpen }} 单</div>
+                            </el-card>
+                        </el-col>
+                    </el-row>
+
                     <el-card shadow="never" class="section-card">
-                        <div class="filter-bar">
+                        <div class="ticket-toolbar">
                             <el-radio-group v-model="ticketFilter" size="small" @change="loadTickets">
                                 <el-radio-button label="ALL">全部</el-radio-button>
                                 <el-radio-button label="OPEN">待处理</el-radio-button>
                                 <el-radio-button label="IN_PROGRESS">处理中</el-radio-button>
                                 <el-radio-button label="RESOLVED">已解决</el-radio-button>
                             </el-radio-group>
+                            <div class="ticket-toolbar-right">
+                                <el-select v-model="ticketCategoryFilter" size="small" style="width: 130px" placeholder="全部分类">
+                                    <el-option label="全部分类" value="ALL" />
+                                    <el-option label="网络/VPN" value="NETWORK" />
+                                    <el-option label="权限申请" value="ACCESS" />
+                                    <el-option label="财务系统" value="FINANCE_SYS" />
+                                    <el-option label="IT 支持" value="IT_SUPPORT" />
+                                </el-select>
+                                <el-input
+                                    v-model="ticketSearch"
+                                    size="small"
+                                    clearable
+                                    placeholder="搜索工单号、标题、描述、处理人..."
+                                    style="width: 240px"
+                                >
+                                    <template #prefix><el-icon><Search /></el-icon></template>
+                                </el-input>
+                            </div>
                         </div>
 
-                        <el-table :data="tickets" v-loading="loadingTickets" stripe>
+                        <el-table :data="filteredTickets" v-loading="loadingTickets" stripe @row-dblclick="openTicketDetail">
                             <el-table-column prop="ticketNo" label="工单编号" width="145">
                                 <template #default="{ row }">
-                                    <code class="mono-code">{{ row.ticketNo }}</code>
+                                    <el-button link type="primary" @click="openTicketDetail(row)">
+                                        <code class="mono-code">{{ row.ticketNo }}</code>
+                                    </el-button>
                                 </template>
                             </el-table-column>
-                            <el-table-column prop="title" label="标题" min-width="220" show-overflow-tooltip />
-                            <el-table-column prop="category" label="分类" width="120" />
-                            <el-table-column prop="priority" label="优先级" width="100">
+                            <el-table-column label="工单内容" min-width="280">
                                 <template #default="{ row }">
-                                    <el-tag :type="priorityType(row.priority)" size="small" effect="plain">
-                                        {{ row.priority }}
+                                    <div class="ticket-title-cell" @click="openTicketDetail(row)">{{ row.title }}</div>
+                                    <div class="ticket-desc-preview">{{ row.description }}</div>
+                                </template>
+                            </el-table-column>
+                            <el-table-column label="分类" width="105">
+                                <template #default="{ row }">
+                                    <el-tag size="small" effect="plain" type="info">{{ categoryLabel(row.category) }}</el-tag>
+                                </template>
+                            </el-table-column>
+                            <el-table-column label="优先级" width="90">
+                                <template #default="{ row }">
+                                    <el-tag :type="priorityType(row.priority)" size="small" effect="light">
+                                        {{ priorityLabel(row.priority) }}
                                     </el-tag>
                                 </template>
                             </el-table-column>
-                            <el-table-column prop="status" label="状态" width="115">
+                            <el-table-column label="状态" width="100">
                                 <template #default="{ row }">
                                     <el-tag :type="ticketStatusType(row.status)" size="small">
-                                        {{ row.status }}
+                                        {{ statusLabel(row.status) }}
                                     </el-tag>
                                 </template>
                             </el-table-column>
-                            <el-table-column prop="assignee" label="处理人" width="130" />
-                            <el-table-column label="操作" width="150" fixed="right">
+                            <el-table-column label="提单人 / 处理人" width="150">
                                 <template #default="{ row }">
+                                    <div class="ticket-people-main">{{ row.assignee }}</div>
+                                    <div class="ticket-people-sub">提单：{{ row.userId }}</div>
+                                </template>
+                            </el-table-column>
+                            <el-table-column label="创建时间" width="160">
+                                <template #default="{ row }">
+                                    <span class="ticket-time">{{ formatTime(row.createdAt) }}</span>
+                                </template>
+                            </el-table-column>
+                            <el-table-column label="操作" width="165" fixed="right">
+                                <template #default="{ row }">
+                                    <el-button link type="info" size="small" @click="openTicketDetail(row)">详情</el-button>
                                     <el-button
                                         v-if="row.status === 'OPEN'"
                                         link
@@ -503,6 +571,60 @@
                 <el-tag size="small" type="success" effect="plain">第 {{ c.pageNumber }} 页 · Score {{ c.score }}</el-tag>
             </div>
             <div class="drawer-citation-body">{{ c.snippet }}</div>
+        </div>
+    </el-drawer>
+
+    <!-- 工单详情抽屉 -->
+    <el-drawer v-model="ticketDetailVisible" title="工单详情" size="500px">
+        <div v-if="activeTicket" class="ticket-detail-wrap">
+            <div class="ticket-detail-header">
+                <code class="mono-code">{{ activeTicket.ticketNo }}</code>
+                <el-tag :type="priorityType(activeTicket.priority)" size="small" effect="light">
+                    优先级：{{ priorityLabel(activeTicket.priority) }}
+                </el-tag>
+                <el-tag :type="ticketStatusType(activeTicket.status)" size="small">
+                    {{ statusLabel(activeTicket.status) }}
+                </el-tag>
+            </div>
+            <h3 class="ticket-detail-title">{{ activeTicket.title }}</h3>
+
+            <el-steps :active="ticketStepActive(activeTicket.status)" finish-status="success" simple class="ticket-steps">
+                <el-step title="已提交" />
+                <el-step title="处理中" />
+                <el-step title="已解决" />
+            </el-steps>
+
+            <el-descriptions :column="2" border size="small" style="margin-top: 16px">
+                <el-descriptions-item label="分类">{{ categoryLabel(activeTicket.category) }}</el-descriptions-item>
+                <el-descriptions-item label="处理人">{{ activeTicket.assignee }}</el-descriptions-item>
+                <el-descriptions-item label="提单人">{{ activeTicket.userId }}</el-descriptions-item>
+                <el-descriptions-item label="状态">{{ statusLabel(activeTicket.status) }}</el-descriptions-item>
+                <el-descriptions-item label="创建时间">{{ formatTime(activeTicket.createdAt) }}</el-descriptions-item>
+                <el-descriptions-item label="更新时间">{{ formatTime(activeTicket.updatedAt) }}</el-descriptions-item>
+            </el-descriptions>
+
+            <div class="ticket-detail-section">
+                <div class="ticket-detail-label">问题描述</div>
+                <div class="ticket-detail-desc">{{ activeTicket.description }}</div>
+            </div>
+
+            <div class="ticket-detail-actions">
+                <el-button
+                    v-if="activeTicket.status === 'OPEN'"
+                    type="primary"
+                    @click="changeTicketStatus(activeTicket.ticketNo, 'IN_PROGRESS')"
+                >接单处理</el-button>
+                <el-button
+                    v-if="activeTicket.status !== 'RESOLVED'"
+                    type="success"
+                    @click="changeTicketStatus(activeTicket.ticketNo, 'RESOLVED')"
+                >标记已解决</el-button>
+                <el-button
+                    v-if="activeTicket.status === 'RESOLVED'"
+                    plain
+                    @click="changeTicketStatus(activeTicket.ticketNo, 'OPEN')"
+                >重新打开</el-button>
+            </div>
         </div>
     </el-drawer>
 

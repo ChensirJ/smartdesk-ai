@@ -1,4 +1,4 @@
-const { createApp, ref, reactive, nextTick, onMounted } = Vue;
+const { createApp, ref, reactive, computed, nextTick, onMounted } = Vue;
 const { ElMessage, ElMessageBox } = ElementPlus;
 
 const app = createApp({
@@ -62,6 +62,10 @@ const app = createApp({
         const tickets = ref([]);
         const loadingTickets = ref(false);
         const ticketFilter = ref('ALL');
+        const ticketCategoryFilter = ref('ALL');
+        const ticketSearch = ref('');
+        const ticketDetailVisible = ref(false);
+        const activeTicket = ref(null);
         const ticketDialogVisible = ref(false);
         const creatingTicket = ref(false);
         const newTicketForm = reactive({
@@ -70,6 +74,36 @@ const app = createApp({
             priority: 'MEDIUM',
             description: ''
         });
+
+        const ticketStats = computed(() => {
+            const list = tickets.value || [];
+            const total = list.length;
+            const open = list.filter(t => t.status === 'OPEN').length;
+            const inProgress = list.filter(t => t.status === 'IN_PROGRESS').length;
+            const resolved = list.filter(t => t.status === 'RESOLVED' || t.status === 'CLOSED').length;
+            const highOpen = list.filter(t => (t.priority === 'HIGH' || t.priority === 'URGENT') && t.status !== 'RESOLVED' && t.status !== 'CLOSED').length;
+            const resolveRate = total === 0 ? 100 : Math.round((resolved / total) * 100);
+            return { total, open, inProgress, resolved, highOpen, resolveRate };
+        });
+
+        const filteredTickets = computed(() => {
+            const kw = ticketSearch.value.trim().toLowerCase();
+            return (tickets.value || []).filter(t => {
+                if (ticketCategoryFilter.value !== 'ALL' && t.category !== ticketCategoryFilter.value) {
+                    return false;
+                }
+                if (!kw) return true;
+                return (t.ticketNo || '').toLowerCase().includes(kw)
+                    || (t.title || '').toLowerCase().includes(kw)
+                    || (t.description || '').toLowerCase().includes(kw)
+                    || (t.assignee || '').toLowerCase().includes(kw);
+            });
+        });
+
+        const openTicketDetail = (row) => {
+            activeTicket.value = row;
+            ticketDetailVisible.value = true;
+        };
 
         // 监控状态
         const metrics = ref({});
@@ -317,8 +351,11 @@ const app = createApp({
         };
 
         const changeTicketStatus = async (ticketNo, status) => {
-            await fetch(`/api/tickets/${ticketNo}/status?status=${status}`, { method: 'PATCH' });
+            const res = await fetch(`/api/tickets/${ticketNo}/status?status=${status}`, { method: 'PATCH' }).then(r => r.json());
             ElMessage.success('工单状态已更新');
+            if (activeTicket.value && activeTicket.value.ticketNo === ticketNo && res.data) {
+                activeTicket.value = res.data;
+            }
             loadTickets();
         };
 
@@ -338,6 +375,10 @@ const app = createApp({
         const docStatusType = (s) => (s === 'COMPLETED' ? 'success' : (s === 'FAILED' ? 'danger' : 'warning'));
         const ticketStatusType = (s) => (s === 'RESOLVED' ? 'success' : (s === 'IN_PROGRESS' ? 'primary' : 'warning'));
         const priorityType = (p) => (p === 'URGENT' || p === 'HIGH' ? 'danger' : (p === 'MEDIUM' ? 'warning' : 'info'));
+        const categoryLabel = (c) => ({ NETWORK: '网络/VPN', ACCESS: '权限申请', FINANCE_SYS: '财务系统', IT_SUPPORT: 'IT 支持' }[c] || c);
+        const priorityLabel = (p) => ({ URGENT: '紧急', HIGH: '高', MEDIUM: '中', LOW: '低' }[p] || p);
+        const statusLabel = (s) => ({ OPEN: '待处理', IN_PROGRESS: '处理中', RESOLVED: '已解决', CLOSED: '已关闭' }[s] || s);
+        const ticketStepActive = (s) => (s === 'RESOLVED' || s === 'CLOSED' ? 3 : (s === 'IN_PROGRESS' ? 2 : 1));
 
         onMounted(() => {
             loadSessions();
@@ -348,12 +389,15 @@ const app = createApp({
             chatMode, routePreference, chatInput, isStreaming, messages, chatScrollRef, starterPrompts,
             citationDrawerVisible, activeCitations, highlightedCitationIndex,
             documents, loadingDocs, uploadDepartment, searchDrawerVisible, ragQuery, searchingRag, ragSearchResults,
-            tickets, loadingTickets, ticketFilter, ticketDialogVisible, creatingTicket, newTicketForm,
+            tickets, loadingTickets, ticketFilter, ticketCategoryFilter, ticketSearch, ticketStats, filteredTickets,
+            ticketDetailVisible, activeTicket, openTicketDetail,
+            ticketDialogVisible, creatingTicket, newTicketForm,
             metrics,
             renderMarkdown, handleTabChange, startNewChat, openSession, useStarter, sendMessage, openCitationDrawer,
             loadDocuments, handleFileUpload, deleteDoc, runHybridSearch,
             loadTickets, submitNewTicket, changeTicketStatus,
-            loadMetrics, formatTime, docStatusType, ticketStatusType, priorityType
+            loadMetrics, formatTime, docStatusType, ticketStatusType, priorityType,
+            categoryLabel, priorityLabel, statusLabel, ticketStepActive
         };
     }
 });
