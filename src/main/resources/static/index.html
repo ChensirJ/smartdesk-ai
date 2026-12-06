@@ -29,19 +29,19 @@
                 @select="handleTabChange"
             >
                 <el-menu-item index="chat">
-                    <el-icon><ChatDotRound /></el-icon>
+                    <el-icon><chat-dot-round /></el-icon>
                     <span>智能助手</span>
                 </el-menu-item>
                 <el-menu-item index="knowledge">
-                    <el-icon><Collection /></el-icon>
+                    <el-icon><collection /></el-icon>
                     <span>知识库管理</span>
                 </el-menu-item>
                 <el-menu-item index="tickets">
-                    <el-icon><Tickets /></el-icon>
+                    <el-icon><tickets /></el-icon>
                     <span>工单中心</span>
                 </el-menu-item>
                 <el-menu-item index="metrics">
-                    <el-icon><DataAnalysis /></el-icon>
+                    <el-icon><data-analysis /></el-icon>
                     <span>网关监控</span>
                 </el-menu-item>
             </el-menu>
@@ -61,7 +61,7 @@
                         :class="{ active: s.sessionId === currentSessionId }"
                         @click="openSession(s.sessionId)"
                     >
-                        <el-icon class="history-icon"><ChatLineSquare /></el-icon>
+                        <el-icon class="history-icon"><chat-line-square /></el-icon>
                         <span class="history-title">{{ s.title }}</span>
                     </div>
                     <div v-if="!sessions.length" class="history-empty">暂无历史记录</div>
@@ -255,7 +255,7 @@
                                 :http-request="handleFileUpload"
                                 accept=".pdf,.md,.txt"
                             >
-                                <el-icon class="el-icon--upload"><UploadFilled /></el-icon>
+                                <el-icon class="el-icon--upload"><upload-filled /></el-icon>
                                 <div class="el-upload__text">
                                     将 PDF / Markdown / TXT 文件拖到此处，或 <em>点击上传</em>
                                 </div>
