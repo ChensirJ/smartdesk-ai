@@ -150,6 +150,26 @@ Or run `com.smartdesk.ai.SmartDeskAiApplication` directly in IntelliJ IDEA.
 | `POST` | `/api/tickets` | Create a support ticket |
 | `GET` | `/api/metrics/overview` | Gateway metrics (TTFT, latency, tokens, fallback rate, audit logs) |
 
+## Testing & Performance Benchmark
+
+### Unit Tests & Concurrency Benchmarks (JUnit 5)
+
+Run all unit tests (gateway routing/fallback, Redis+Lua rate limiting, RAG RRF fusion, multi-turn agent orchestration) and Java 21 virtual-thread concurrency benchmarks:
+
+```bash
+mvn test
+```
+
+### Live HTTP Load Testing
+
+With the application running locally on `http://localhost:8080`, run the built-in Python 3 load test script (no third-party packages required):
+
+```bash
+python3 scripts/perf_test.py --base-url http://localhost:8080
+# Optionally verify QPS rate limiting on /api/chat/stream
+python3 scripts/perf_test.py --base-url http://localhost:8080 --with-ratelimit
+```
+
 ## License
 
 MIT

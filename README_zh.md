@@ -150,6 +150,26 @@ mvn spring-boot:run
 | `POST` | `/api/tickets` | 创建工单 |
 | `GET` | `/api/metrics/overview` | 获取网关监控指标与近期调用审计日志 |
 
+## 单元测试与性能测试
+
+### 单元测试与并发基准测试（JUnit 5）
+
+覆盖多模型路由与熔断降级、Redis+Lua 双维度限流、RAG RRF 混合检索融合、多轮 Agent 工具编排，以及基于 Java 21 虚拟线程的高并发压测：
+
+```bash
+mvn test
+```
+
+### 在线 HTTP 接口压测
+
+后端启动于 `http://localhost:8080` 后，可直接运行项目自带的 Python 3 压测脚本（仅依赖标准库，无需安装第三方包）：
+
+```bash
+python3 scripts/perf_test.py --base-url http://localhost:8080
+# 附加测试 /api/chat/stream 的突发 QPS 限流保护
+python3 scripts/perf_test.py --base-url http://localhost:8080 --with-ratelimit
+```
+
 ## 开源协议
 
 MIT
