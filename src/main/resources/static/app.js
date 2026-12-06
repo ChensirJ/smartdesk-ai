@@ -53,10 +53,59 @@ const app = createApp({
         const documents = ref([]);
         const loadingDocs = ref(false);
         const uploadDepartment = ref('ALL');
+        const docStatusFilter = ref('ALL');
+        const docDeptFilter = ref('ALL');
+        const docSearch = ref('');
+        const docChunksDrawerVisible = ref(false);
+        const activeDoc = ref(null);
+        const activeDocChunks = ref([]);
+        const loadingChunks = ref(false);
         const searchDrawerVisible = ref(false);
         const ragQuery = ref('');
         const searchingRag = ref(false);
         const ragSearchResults = ref([]);
+
+        const docStats = computed(() => {
+            const list = documents.value || [];
+            const total = list.length;
+            const completed = list.filter(d => d.status === 'COMPLETED').length;
+            const processing = list.filter(d => d.status === 'PENDING' || d.status === 'PROCESSING').length;
+            const failed = list.filter(d => d.status === 'FAILED').length;
+            const totalChunks = list.reduce((sum, d) => sum + (d.chunkCount || 0), 0);
+            const totalBytes = list.reduce((sum, d) => sum + (d.fileSize || 0), 0);
+            return { total, completed, processing, failed, totalChunks, totalBytes };
+        });
+
+        const filteredDocuments = computed(() => {
+            const kw = docSearch.value.trim().toLowerCase();
+            return (documents.value || []).filter(d => {
+                if (docStatusFilter.value === 'PROCESSING') {
+                    if (d.status !== 'PENDING' && d.status !== 'PROCESSING') return false;
+                } else if (docStatusFilter.value !== 'ALL' && d.status !== docStatusFilter.value) {
+                    return false;
+                }
+                if (docDeptFilter.value === 'ALL_PUBLIC' && d.department !== 'ALL') return false;
+                if (docDeptFilter.value !== 'ALL' && docDeptFilter.value !== 'ALL_PUBLIC' && d.department !== docDeptFilter.value) {
+                    return false;
+                }
+                if (!kw) return true;
+                return (d.fileName || '').toLowerCase().includes(kw)
+                    || (d.docId || '').toLowerCase().includes(kw);
+            });
+        });
+
+        const openDocChunks = async (row) => {
+            activeDoc.value = row;
+            docChunksDrawerVisible.value = true;
+            loadingChunks.value = true;
+            activeDocChunks.value = [];
+            try {
+                const res = await fetch(`/api/knowledge/documents/${row.docId}/chunks`).then(r => r.json());
+                activeDocChunks.value = res.data || [];
+            } finally {
+                loadingChunks.value = false;
+            }
+        };
 
         // 工单状态
         const tickets = ref([]);
@@ -375,7 +424,15 @@ const app = createApp({
         };
 
         const formatTime = (t) => (t ? String(t).replace('T', ' ').slice(0, 19) : '-');
+        const formatBytes = (bytes) => {
+            const n = Number(bytes || 0);
+            if (n < 1024) return `${n} B`;
+            if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+            return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+        };
         const docStatusType = (s) => (s === 'COMPLETED' ? 'success' : (s === 'FAILED' ? 'danger' : 'warning'));
+        const docStatusLabel = (s) => ({ PENDING: '待解析', PROCESSING: '解析中', COMPLETED: '已就绪', FAILED: '解析失败' }[s] || s);
+        const deptLabel = (d) => ({ ALL: '全员可见', 'R&D': '研发部', FINANCE: '财务部' }[d] || d);
         const ticketStatusType = (s) => (s === 'RESOLVED' ? 'success' : (s === 'IN_PROGRESS' ? 'primary' : 'warning'));
         const priorityType = (p) => (p === 'URGENT' || p === 'HIGH' ? 'danger' : (p === 'MEDIUM' ? 'warning' : 'info'));
         const categoryLabel = (c) => ({ NETWORK: '网络/VPN', ACCESS: '权限申请', FINANCE_SYS: '财务系统', IT_SUPPORT: 'IT 支持' }[c] || c);
@@ -391,7 +448,9 @@ const app = createApp({
             activeTab, currentSessionId, sessions,
             chatMode, routePreference, chatInput, isStreaming, messages, chatScrollRef, starterPrompts,
             citationDrawerVisible, activeCitations, highlightedCitationIndex,
-            documents, loadingDocs, uploadDepartment, searchDrawerVisible, ragQuery, searchingRag, ragSearchResults,
+            documents, loadingDocs, uploadDepartment, docStatusFilter, docDeptFilter, docSearch, docStats, filteredDocuments,
+            docChunksDrawerVisible, activeDoc, activeDocChunks, loadingChunks, openDocChunks,
+            searchDrawerVisible, ragQuery, searchingRag, ragSearchResults,
             tickets, loadingTickets, ticketFilter, ticketCategoryFilter, ticketSearch, ticketStats, filteredTickets,
             ticketDetailVisible, activeTicket, openTicketDetail,
             ticketDialogVisible, creatingTicket, newTicketForm,
@@ -399,7 +458,7 @@ const app = createApp({
             renderMarkdown, handleTabChange, startNewChat, openSession, useStarter, sendMessage, openCitationDrawer,
             loadDocuments, handleFileUpload, deleteDoc, runHybridSearch,
             loadTickets, submitNewTicket, changeTicketStatus,
-            loadMetrics, formatTime, docStatusType, ticketStatusType, priorityType,
+            loadMetrics, formatTime, formatBytes, docStatusType, docStatusLabel, deptLabel, ticketStatusType, priorityType,
             categoryLabel, priorityLabel, statusLabel, ticketStepActive
         };
     }

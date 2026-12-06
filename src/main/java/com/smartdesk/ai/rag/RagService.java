@@ -178,6 +178,14 @@ public class RagService {
         );
     }
 
+    public List<DocumentChunk> listDocumentChunks(String docId) {
+        return chunkMapper.selectList(
+                new LambdaQueryWrapper<DocumentChunk>()
+                        .eq(DocumentChunk::getDocId, docId)
+                        .orderByAsc(DocumentChunk::getChunkIndex)
+        );
+    }
+
     public void deleteDocument(String docId) {
         KnowledgeDocument doc = documentMapper.selectOne(
                 new LambdaQueryWrapper<KnowledgeDocument>().eq(KnowledgeDocument::getDocId, docId)

@@ -6,7 +6,7 @@
     <title>SmartDesk AI · 企业知识库与工单协同平台</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%232563eb'/><text x='50%' y='54%' dominant-baseline='middle' text-anchor='middle' fill='white' font-size='16' font-family='sans-serif' font-weight='700'>S</text></svg>" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/element-plus@2.9.7/dist/index.css" />
-    <link rel="stylesheet" href="/style.css?v=20261206" />
+    <link rel="stylesheet" href="/style.css?v=20261206b" />
 </head>
 <body>
 <div id="app" v-cloak>
@@ -236,15 +236,44 @@
                     </div>
                     <el-space>
                         <el-button @click="searchDrawerVisible = true">
-                            <el-icon style="margin-right: 4px"><Search /></el-icon> 混合检索测试
+                            <el-icon style="margin-right: 4px"><search /></el-icon> 混合检索测试
                         </el-button>
                         <el-button type="primary" plain @click="loadDocuments">
-                            <el-icon style="margin-right: 4px"><Refresh /></el-icon> 刷新
+                            <el-icon style="margin-right: 4px"><refresh /></el-icon> 刷新
                         </el-button>
                     </el-space>
                 </div>
 
                 <div class="page-content">
+                    <!-- 知识库概览 KPI -->
+                    <el-row :gutter="16" class="kpi-row">
+                        <el-col :xs="12" :sm="6">
+                            <el-card shadow="never" class="kpi-card">
+                                <el-statistic title="文档总数" :value="docStats.total" />
+                                <div class="kpi-sub">支持 PDF / Markdown / TXT</div>
+                            </el-card>
+                        </el-col>
+                        <el-col :xs="12" :sm="6">
+                            <el-card shadow="never" class="kpi-card">
+                                <el-statistic title="已就绪文档" :value="docStats.completed" />
+                                <div class="kpi-sub">解析中 {{ docStats.processing }} · 失败 {{ docStats.failed }}</div>
+                            </el-card>
+                        </el-col>
+                        <el-col :xs="12" :sm="6">
+                            <el-card shadow="never" class="kpi-card">
+                                <el-statistic title="索引切片总数" :value="docStats.totalChunks" />
+                                <div class="kpi-sub">已双写 Qdrant + MySQL</div>
+                            </el-card>
+                        </el-col>
+                        <el-col :xs="12" :sm="6">
+                            <el-card shadow="never" class="kpi-card">
+                                <div class="kpi-custom-title">知识库总容量</div>
+                                <div class="kpi-big-text">{{ formatBytes(docStats.totalBytes) }}</div>
+                                <div class="kpi-sub">SHA-256 幂等去重保护</div>
+                            </el-card>
+                        </el-col>
+                    </el-row>
+
                     <el-card shadow="never" class="section-card">
                         <div class="upload-row">
                             <el-upload
@@ -277,32 +306,88 @@
                     </el-card>
 
                     <el-card shadow="never" class="section-card">
-                        <template #header>
-                            <div class="card-head">
-                                <span>已入库文档（{{ documents.length }}）</span>
+                        <div class="ticket-toolbar">
+                            <el-radio-group v-model="docStatusFilter" size="small">
+                                <el-radio-button value="ALL">全部 ({{ docStats.total }})</el-radio-button>
+                                <el-radio-button value="COMPLETED">已就绪</el-radio-button>
+                                <el-radio-button value="PROCESSING">解析中</el-radio-button>
+                                <el-radio-button value="FAILED">失败</el-radio-button>
+                            </el-radio-group>
+                            <div class="ticket-toolbar-right">
+                                <el-select v-model="docDeptFilter" size="small" style="width: 130px">
+                                    <el-option label="全部部门" value="ALL" />
+                                    <el-option label="全员可见" value="ALL_PUBLIC" />
+                                    <el-option label="研发部" value="R&D" />
+                                    <el-option label="财务部" value="FINANCE" />
+                                </el-select>
+                                <el-input
+                                    v-model="docSearch"
+                                    size="small"
+                                    clearable
+                                    placeholder="搜索文件名、文档 ID..."
+                                    style="width: 220px"
+                                >
+                                    <template #prefix><el-icon><search /></el-icon></template>
+                                </el-input>
                             </div>
-                        </template>
-                        <el-table :data="documents" v-loading="loadingDocs" stripe>
-                            <el-table-column prop="fileName" label="文件名" min-width="220" show-overflow-tooltip />
-                            <el-table-column prop="fileType" label="格式" width="80">
+                        </div>
+
+                        <el-table :data="filteredDocuments" v-loading="loadingDocs" stripe @row-dblclick="openDocChunks">
+                            <el-table-column label="文档名称" min-width="260">
                                 <template #default="{ row }">
-                                    <el-tag size="small" effect="plain" type="info">{{ row.fileType.toUpperCase() }}</el-tag>
+                                    <div class="doc-name-cell" @click="openDocChunks(row)">
+                                        <el-icon class="doc-file-icon"><document /></el-icon>
+                                        <div class="doc-name-meta">
+                                            <div class="doc-name-title">{{ row.fileName }}</div>
+                                            <div class="doc-name-sub">
+                                                ID: {{ row.docId }} · SHA256: {{ (row.fileHash || '').slice(0, 10) }}
+                                            </div>
+                                        </div>
+                                    </div>
                                 </template>
                             </el-table-column>
-                            <el-table-column prop="department" label="部门" width="110" />
-                            <el-table-column prop="status" label="入库状态" width="130">
+                            <el-table-column label="格式 / 大小" width="130">
                                 <template #default="{ row }">
-                                    <el-tag :type="docStatusType(row.status)" size="small" effect="light">
-                                        {{ row.status }}
+                                    <div class="doc-size-cell">
+                                        <el-tag size="small" effect="plain" type="info">{{ (row.fileType || '').toUpperCase() }}</el-tag>
+                                        <span class="doc-size-text">{{ formatBytes(row.fileSize) }}</span>
+                                    </div>
+                                </template>
+                            </el-table-column>
+                            <el-table-column label="可见范围" width="110">
+                                <template #default="{ row }">
+                                    <el-tag size="small" effect="light" type="info">{{ deptLabel(row.department) }}</el-tag>
+                                </template>
+                            </el-table-column>
+                            <el-table-column label="入库状态" width="115">
+                                <template #default="{ row }">
+                                    <el-tooltip
+                                        v-if="row.status === 'FAILED' && row.errorMessage"
+                                        :content="row.errorMessage"
+                                        placement="top"
+                                    >
+                                        <el-tag type="danger" size="small">{{ docStatusLabel(row.status) }}</el-tag>
+                                    </el-tooltip>
+                                    <el-tag v-else :type="docStatusType(row.status)" size="small" effect="light">
+                                        {{ docStatusLabel(row.status) }}
                                     </el-tag>
                                 </template>
                             </el-table-column>
-                            <el-table-column prop="chunkCount" label="切片数" width="90" align="center" />
-                            <el-table-column label="上传时间" width="180">
-                                <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
-                            </el-table-column>
-                            <el-table-column label="操作" width="100" fixed="right">
+                            <el-table-column label="切片数" width="105" align="center">
                                 <template #default="{ row }">
+                                    <el-button link type="primary" size="small" @click="openDocChunks(row)">
+                                        {{ row.chunkCount || 0 }} 个切片
+                                    </el-button>
+                                </template>
+                            </el-table-column>
+                            <el-table-column label="上传时间" width="165">
+                                <template #default="{ row }">
+                                    <span class="ticket-time">{{ formatTime(row.createdAt) }}</span>
+                                </template>
+                            </el-table-column>
+                            <el-table-column label="操作" width="140" fixed="right">
+                                <template #default="{ row }">
+                                    <el-button link type="primary" size="small" @click="openDocChunks(row)">查看切片</el-button>
                                     <el-button link type="danger" size="small" @click="deleteDoc(row)">删除</el-button>
                                 </template>
                             </el-table-column>
@@ -553,6 +638,45 @@
         </div>
     </el-drawer>
 
+    <!-- 文档切片详情抽屉 -->
+    <el-drawer v-model="docChunksDrawerVisible" title="文档切片与索引详情" size="560px">
+        <div v-if="activeDoc">
+            <el-descriptions :column="2" border size="small" style="margin-bottom: 16px">
+                <el-descriptions-item label="文件名" :span="2">{{ activeDoc.fileName }}</el-descriptions-item>
+                <el-descriptions-item label="文档 ID"><code>{{ activeDoc.docId }}</code></el-descriptions-item>
+                <el-descriptions-item label="文件大小">{{ formatBytes(activeDoc.fileSize) }}</el-descriptions-item>
+                <el-descriptions-item label="可见范围">{{ deptLabel(activeDoc.department) }}</el-descriptions-item>
+                <el-descriptions-item label="状态">
+                    <el-tag :type="docStatusType(activeDoc.status)" size="small">{{ docStatusLabel(activeDoc.status) }}</el-tag>
+                </el-descriptions-item>
+                <el-descriptions-item label="切片总数">{{ activeDoc.chunkCount || 0 }} 个</el-descriptions-item>
+                <el-descriptions-item label="上传时间">{{ formatTime(activeDoc.createdAt) }}</el-descriptions-item>
+            </el-descriptions>
+
+            <el-alert
+                v-if="activeDoc.status === 'FAILED' && activeDoc.errorMessage"
+                :title="activeDoc.errorMessage"
+                type="error"
+                show-icon
+                :closable="false"
+                style="margin-bottom: 14px"
+            />
+
+            <div v-loading="loadingChunks">
+                <el-empty v-if="!activeDocChunks.length && !loadingChunks" description="暂无切片数据" />
+                <div v-for="ch in activeDocChunks" :key="ch.chunkId" class="drawer-citation-card">
+                    <div class="drawer-citation-head">
+                        <strong>切片 #{{ ch.chunkIndex + 1 }}</strong>
+                        <el-tag size="small" type="info" effect="plain">
+                            第 {{ ch.pageNumber }} 页 · 约 {{ ch.tokenEstimate }} tokens
+                        </el-tag>
+                    </div>
+                    <div class="drawer-citation-body">{{ ch.content }}</div>
+                </div>
+            </div>
+        </div>
+    </el-drawer>
+
     <!-- 混合检索测试抽屉 -->
     <el-drawer v-model="searchDrawerVisible" title="混合检索调试（Qdrant 向量 + MySQL 全文）" size="520px">
         <div class="drawer-search-bar">
@@ -665,6 +789,6 @@
 <script src="https://cdn.jsdelivr.net/npm/element-plus@2.9.7/dist/index.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@element-plus/icons-vue@2.3.1/dist/index.iife.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/marked@15.0.7/marked.min.js"></script>
-<script src="/app.js?v=20261206"></script>
+<script src="/app.js?v=20261206b"></script>
 </body>
 </html>

@@ -2,6 +2,7 @@ package com.smartdesk.ai.controller;
 
 import com.smartdesk.ai.common.ApiResponse;
 import com.smartdesk.ai.dto.CitationDto;
+import com.smartdesk.ai.entity.DocumentChunk;
 import com.smartdesk.ai.entity.KnowledgeDocument;
 import com.smartdesk.ai.rag.RagService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -33,6 +34,12 @@ public class KnowledgeController {
     @GetMapping("/documents")
     public ApiResponse<List<KnowledgeDocument>> listDocuments() {
         return ApiResponse.ok(ragService.listDocuments());
+    }
+
+    @Operation(summary = "查询指定文档的切片详情")
+    @GetMapping("/documents/{docId}/chunks")
+    public ApiResponse<List<DocumentChunk>> listDocumentChunks(@PathVariable String docId) {
+        return ApiResponse.ok(ragService.listDocumentChunks(docId));
     }
 
     @Operation(summary = "删除文档（同步清理 MySQL 切片、Qdrant 向量与本地文件）")
