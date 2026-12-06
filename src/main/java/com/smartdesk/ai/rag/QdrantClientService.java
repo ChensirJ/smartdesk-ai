@@ -164,6 +164,8 @@ public class QdrantClientService {
                     .bodyToMono(String.class)
                     .timeout(Duration.ofSeconds(10))
                     .block();
+        } catch (WebClientResponseException.NotFound ignored) {
+            log.debug("Qdrant 集合尚未创建，跳过删除旧向量 docId={}", docId);
         } catch (Exception e) {
             log.warn("删除 Qdrant 文档向量失败 docId={}: {}", docId, e.getMessage());
         }

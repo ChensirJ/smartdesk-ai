@@ -132,7 +132,10 @@ public class OllamaLlmProvider implements LlmProvider {
     }
 
     /**
-     * 调用本地 Ollama 生成文本向量（优先 /api/embed，兼容旧版 /api/embeddings）
+     * 调用本地 Ollama 生成文本向量：
+     * 1. 优先调用 /api/embed（需专用 Embedding 模型如 nomic-embed-text / bge-m3）
+     * 2. 若当前仅安装了对话模型（如 qwen3.5:4b 不支持 embed 接口），自动降级为本地 384 维 CJK 二元组特征哈希向量，
+     *    保证 Qdrant 向量入库与检索开箱即用，并与 MySQL ngram 全文检索协同完成混合召回。
      */
     public List<Double> embed(String text) {
         String model = aiProperties.getOllama().getEmbeddingModel();
@@ -144,7 +147,7 @@ public class OllamaLlmProvider implements LlmProvider {
                     .bodyValue(payload)
                     .retrieve()
                     .bodyToMono(String.class)
-                    .timeout(Duration.ofSeconds(60))
+                    .timeout(Duration.ofSeconds(30))
                     .block();
             JsonNode root = objectMapper.readTree(raw);
             JsonNode embeddings = root.path("embeddings");
@@ -152,25 +155,60 @@ public class OllamaLlmProvider implements LlmProvider {
                 return toDoubleList(embeddings.get(0));
             }
         } catch (Exception e) {
-            log.warn("Ollama /api/embed 调用失败，尝试兼容接口 /api/embeddings: {}", e.getMessage());
+            log.warn("Ollama 模型 [{}] 不支持 /api/embed（{}），自动降级为本地 384 维特征哈希向量；如需神经语义向量可执行 `ollama pull nomic-embed-text` 并在 application.yml 中配置 embedding-model",
+                    model, e.getMessage());
         }
+        return localFallbackEmbed(text, 384);
+    }
 
-        // 兼容旧版 Ollama /api/embeddings
-        Map<String, Object> legacyPayload = Map.of("model", model, "prompt", text);
-        String raw = webClient.post()
-                .uri(aiProperties.getOllama().getBaseUrl() + "/api/embeddings")
-                .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(legacyPayload)
-                .retrieve()
-                .bodyToMono(String.class)
-                .timeout(Duration.ofSeconds(60))
-                .block();
-        try {
-            JsonNode root = objectMapper.readTree(raw);
-            return toDoubleList(root.path("embedding"));
-        } catch (Exception e) {
-            throw new RuntimeException("Ollama 向量生成失败，请确认 Ollama 已启动且存在模型 " + model, e);
+    /**
+     * 轻量本地特征哈希向量（支持中文单字/双字 ngram + 英文词元，L2 归一化）
+     */
+    private List<Double> localFallbackEmbed(String text, int dim) {
+        double[] vec = new double[dim];
+        if (text != null && !text.isBlank()) {
+            String clean = text.toLowerCase(Locale.ROOT).replaceAll("[\\p{Punct}\\s]+", " ").trim();
+            // 1. 英文/数字词元
+            for (String token : clean.split("\\s+")) {
+                if (!token.isEmpty()) {
+                    addHashedFeature(vec, token, 1.0);
+                }
+            }
+            // 2. 中文字符单字与双字切片（bi-gram）
+            String compact = clean.replace(" ", "");
+            for (int i = 0; i < compact.length(); i++) {
+                char ch = compact.charAt(i);
+                if (Character.UnicodeScript.of(ch) == Character.UnicodeScript.HAN) {
+                    addHashedFeature(vec, String.valueOf(ch), 0.8);
+                    if (i + 1 < compact.length()) {
+                        addHashedFeature(vec, compact.substring(i, i + 2), 1.5);
+                    }
+                }
+            }
         }
+        double norm = 0.0;
+        for (double v : vec) {
+            norm += v * v;
+        }
+        norm = Math.sqrt(norm);
+        List<Double> result = new ArrayList<>(dim);
+        if (norm > 1e-9) {
+            for (double v : vec) {
+                result.add(v / norm);
+            }
+        } else {
+            for (int i = 0; i < dim; i++) {
+                result.add(i == 0 ? 1.0 : 0.0);
+            }
+        }
+        return result;
+    }
+
+    private void addHashedFeature(double[] vec, String feature, double weight) {
+        int h = feature.hashCode();
+        int idx = Math.floorMod(h, vec.length);
+        double sign = ((h >>> 31) == 0) ? 1.0 : -1.0;
+        vec[idx] += sign * weight;
     }
 
     private Map<String, Object> buildChatPayload(List<LlmMessage> messages, List<LlmToolDefinition> tools, boolean stream) {
