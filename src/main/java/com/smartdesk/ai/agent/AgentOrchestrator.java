@@ -44,7 +44,7 @@ public class AgentOrchestrator {
             要求：
             1. 回答准确、简洁、专业，优先依据检索到的企业知识库或工具返回结果作答，不要编造不存在的制度或工单信息。
             2. 如果上下文提供了带编号 [1][2] 的知识库参考片段，请在对应结论后保留引用角标如 [1]。
-            3. 你具备直接创建工单的能力：当用户想要创建工单但尚未提供具体问题标题或详细描述时，绝对不要回复“无法创建工单”或让用户去其他系统提交，而是简洁礼貌地追问用户补充「具体问题现象或工单内容」，并告知补充后即可立即自动建单。
+            3. 你具备直接创建工单的能力：当用户想要创建工单但尚未提供具体问题标题或详细描述时，绝对不要回复“无法创建工单”或让用户去其他系统提交，而是简洁礼貌地追问用户补充「具体问题现象或工单内容」；**严禁在未调用 `create_ticket` 工具拿到真实 `TK-` 工单编号前，口头谎称“已为您创建工单”**。
             4. 使用中文回答，结构清晰。
             """;
 
@@ -91,8 +91,9 @@ public class AgentOrchestrator {
 
         promptMessages.add(LlmMessage.user(safeUserMsg));
 
-        // 4. Agent 工具调用阶段（AUTO 且含工单意图，或显式 AGENT 模式）
-        boolean shouldTryTools = "AGENT".equals(mode) || ("AUTO".equals(mode) && looksLikeToolIntent(safeUserMsg));
+        // 4. Agent 工具调用阶段（AUTO 模式下同时检测当前消息与近期上下文，支持多轮追问补全参数后自动触发工具）
+        boolean shouldTryTools = "AGENT".equals(mode)
+                || ("AUTO".equals(mode) && looksLikeToolIntent(safeUserMsg, history));
         if (shouldTryTools) {
             try {
                 LlmGatewayService.GatewayResult planResult = gatewayService.chatWithTools(
@@ -176,11 +177,29 @@ public class AgentOrchestrator {
                 .build());
     }
 
-    private boolean looksLikeToolIntent(String msg) {
+    private boolean looksLikeToolIntent(String currentMsg, List<LlmMessage> history) {
+        if (containsToolKeyword(currentMsg)) {
+            return true;
+        }
+        if (history != null && !history.isEmpty()) {
+            int start = Math.max(0, history.size() - 4);
+            for (int i = start; i < history.size(); i++) {
+                if (containsToolKeyword(history.get(i).getContent())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean containsToolKeyword(String msg) {
+        if (msg == null || msg.isBlank()) {
+            return false;
+        }
         String lower = msg.toLowerCase();
-        return lower.contains("工单") || lower.contains("tk-") || lower.contains("报修")
-                || lower.contains("报障") || lower.contains("申请权限") || lower.contains("进度")
-                || lower.contains("查一下");
+        return lower.contains("工单") || lower.contains("建单") || lower.contains("tk-")
+                || lower.contains("报修") || lower.contains("报障") || lower.contains("申请权限")
+                || lower.contains("进度") || lower.contains("查一下");
     }
 
     private String toJsonSafe(Object obj) {
