@@ -36,6 +36,13 @@ public class GlobalExceptionHandler {
         return ApiResponse.error(429, ex.getMessage());
     }
 
+    @ExceptionHandler(SecurityException.class)
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    public ApiResponse<Void> handleForbidden(SecurityException ex) {
+        log.warn("Access denied: {}", ex.getMessage());
+        return ApiResponse.error(403, ex.getMessage());
+    }
+
     @ExceptionHandler(NoResourceFoundException.class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
     public ApiResponse<Void> handleNotFound(NoResourceFoundException ex) {

@@ -6,7 +6,7 @@
     <title>SmartDesk AI · 企业知识库与工单协同平台</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%232563eb'/><text x='50%' y='54%' dominant-baseline='middle' text-anchor='middle' fill='white' font-size='16' font-family='sans-serif' font-weight='700'>S</text></svg>" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/element-plus@2.9.7/dist/index.css" />
-    <link rel="stylesheet" href="/style.css?v=20261206d" />
+    <link rel="stylesheet" href="/style.css?v=20261206e" />
 </head>
 <body>
 <div id="app" v-cloak>
@@ -69,10 +69,21 @@
             </div>
 
             <div class="aside-footer">
-                <el-link href="/doc.html" target="_blank" type="info" :underline="false">
-                    <el-icon style="margin-right: 4px"><Document></Document></el-icon>
-                    OpenAPI 接口文档
-                </el-link>
+                <div class="user-card" @click="loginDialogVisible = true">
+                    <div class="user-card-info">
+                        <div class="user-card-name">{{ currentUser.displayName || currentUser.username }}</div>
+                        <div class="user-card-role">
+                            <el-tag size="small" :type="currentUser.role === 'ADMIN' ? 'danger' : 'info'" effect="plain">
+                                {{ currentUser.role }} · {{ deptLabel(currentUser.department) }}
+                            </el-tag>
+                        </div>
+                    </div>
+                    <el-button link type="primary" size="small">切换</el-button>
+                </div>
+                <div class="footer-links">
+                    <el-link href="/doc.html" target="_blank" type="info" :underline="false">OpenAPI 文档</el-link>
+                    <el-link href="/actuator/prometheus" target="_blank" type="info" :underline="false">Prometheus</el-link>
+                </div>
             </div>
         </el-aside>
 
@@ -182,7 +193,7 @@
                                     </el-button>
                                 </div>
 
-                                <!-- 底层观测元信息 -->
+                                <!-- 底层观测元信息与反馈按钮 -->
                                 <div v-if="msg.meta" class="meta-bar">
                                     <span>{{ msg.meta.model }}</span>
                                     <el-divider direction="vertical"></el-divider>
@@ -193,7 +204,27 @@
                                     <span>耗时 {{ msg.meta.totalLatencyMs }}ms</span>
                                     <el-divider direction="vertical"></el-divider>
                                     <span>Trace {{ msg.meta.traceId }}</span>
+                                    <el-tag v-if="msg.meta.cacheHit" size="small" type="success" effect="light">缓存命中 · 0 Token</el-tag>
                                     <el-tag v-if="msg.meta.fallbackUsed" size="small" type="warning" effect="plain">已降级</el-tag>
+                                    <el-tag v-if="msg.meta.rewrittenQuery" size="small" type="info" effect="plain">
+                                        改写检索：{{ msg.meta.rewrittenQuery }}
+                                    </el-tag>
+                                    <span class="feedback-actions">
+                                        <el-button
+                                            link
+                                            size="small"
+                                            :type="msg.feedback === 1 ? 'success' : 'info'"
+                                            :disabled="msg.feedback != null"
+                                            @click="submitFeedback(msg, idx, 1)"
+                                        >有用</el-button>
+                                        <el-button
+                                            link
+                                            size="small"
+                                            :type="msg.feedback === -1 ? 'danger' : 'info'"
+                                            :disabled="msg.feedback != null"
+                                            @click="submitFeedback(msg, idx, -1)"
+                                        >无用</el-button>
+                                    </span>
                                 </div>
                             </div>
                         </div>
@@ -554,7 +585,7 @@
                         <el-col :xs="12" :sm="6">
                             <el-card shadow="never" class="kpi-card">
                                 <el-statistic title="总调用次数" :value="metrics.totalRequests || 0"></el-statistic>
-                                <div class="kpi-sub">成功率 {{ metrics.successRate ?? 100 }}%</div>
+                                <div class="kpi-sub">成功率 {{ metrics.successRate ?? 100 }}% · 缓存命中率 {{ metrics.cacheHitRate ?? 0 }}%</div>
                             </el-card>
                         </el-col>
                         <el-col :xs="12" :sm="6">
@@ -636,10 +667,57 @@
                             </el-table-column>
                         </el-table>
                     </el-card>
+                    <el-card shadow="never" class="section-card">
+                        <template #header>
+                            <span>Bad Case 反馈记录（共 {{ metrics.badCaseCount || 0 }} 条，用于 RAG 与 Prompt 调优）</span>
+                        </template>
+                        <el-table :data="metrics.recentBadCases || []" stripe size="small">
+                            <el-table-column label="TraceId" width="150">
+                                <template #default="{ row }"><code class="mono-code">{{ row.traceId }}</code></template>
+                            </el-table-column>
+                            <el-table-column label="提问内容" min-width="200" show-overflow-tooltip>
+                                <template #default="{ row }">{{ row.question || '-' }}</template>
+                            </el-table-column>
+                            <el-table-column label="反馈原因" min-width="180" show-overflow-tooltip>
+                                <template #default="{ row }">{{ row.reason || '用户标记为无用' }}</template>
+                            </el-table-column>
+                            <el-table-column label="模型" width="120">
+                                <template #default="{ row }">{{ row.modelUsed || '-' }}</template>
+                            </el-table-column>
+                            <el-table-column label="反馈时间" width="160">
+                                <template #default="{ row }"><span class="ticket-time">{{ formatTime(row.createdAt) }}</span></template>
+                            </el-table-column>
+                        </el-table>
+                    </el-card>
                 </div>
             </div>
         </el-container>
     </el-container>
+
+    <!-- JWT 登录 / RBAC 账号切换弹窗 -->
+    <el-dialog v-model="loginDialogVisible" title="登录 / 切换 RBAC 账号" width="430px">
+        <div class="quick-login-bar">
+            <span class="opt-label" style="margin-bottom: 0">快速切换演示账号：</span>
+            <el-space wrap>
+                <el-button size="small" @click="quickLogin('admin', 'admin123')">管理员 (ADMIN)</el-button>
+                <el-button size="small" @click="quickLogin('dev', 'dev123')">研发部 (R&amp;D)</el-button>
+                <el-button size="small" @click="quickLogin('finance', 'finance123')">财务部 (FINANCE)</el-button>
+            </el-space>
+        </div>
+        <el-form :model="loginForm" label-width="68px" style="margin-top: 14px">
+            <el-form-item label="用户名">
+                <el-input v-model="loginForm.username" placeholder="admin / dev / finance"></el-input>
+            </el-form-item>
+            <el-form-item label="密码">
+                <el-input v-model="loginForm.password" type="password" show-password placeholder="请输入密码"></el-input>
+            </el-form-item>
+        </el-form>
+        <template #footer>
+            <el-button v-if="authToken" link type="danger" style="float: left" @click="logout">退出为访客</el-button>
+            <el-button @click="loginDialogVisible = false">取消</el-button>
+            <el-button type="primary" :loading="loggingIn" @click="submitLogin">登录</el-button>
+        </template>
+    </el-dialog>
 
     <!-- 引用溯源抽屉 -->
     <el-drawer v-model="citationDrawerVisible" title="知识库引用原文" size="460px">
@@ -807,6 +885,6 @@
 <script src="https://cdn.jsdelivr.net/npm/@element-plus/icons-vue@2.3.1/dist/index.iife.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/marked@15.0.7/marked.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.4/dist/purify.min.js"></script>
-<script src="/app.js?v=20261206d"></script>
+<script src="/app.js?v=20261206e"></script>
 </body>
 </html>

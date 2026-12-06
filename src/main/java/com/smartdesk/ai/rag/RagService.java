@@ -95,15 +95,23 @@ public class RagService {
      * 混合检索（Vector + MySQL ngram Full-Text）+ RRF 融合排序
      */
     public List<CitationDto> hybridSearch(String query, int topK) {
+        return hybridSearch(query, topK, "ALL");
+    }
+
+    /**
+     * 带部门权限隔离的混合检索（仅召回 ALL 公共文档 + 指定部门文档）
+     */
+    public List<CitationDto> hybridSearch(String query, int topK, String department) {
         int limit = topK > 0 ? topK : aiProperties.getRag().getTopK();
+        String dept = (department == null || department.isBlank()) ? "ALL" : department;
         Map<String, RrfCandidate> candidates = new LinkedHashMap<>();
 
-        // 1. Qdrant 语义向量检索
+        // 1. Qdrant 语义向量检索（带 department 过滤）
         try {
             List<Double> queryVec = ollamaLlmProvider.embed(query);
-            List<QdrantClientService.SearchHit> vectorHits = qdrantClientService.search(
-                    queryVec, limit * 2, aiProperties.getRag().getMinScore()
-            );
+            List<QdrantClientService.SearchHit> vectorHits = "ALL".equalsIgnoreCase(dept)
+                    ? qdrantClientService.search(queryVec, limit * 2, aiProperties.getRag().getMinScore())
+                    : qdrantClientService.search(queryVec, limit * 2, aiProperties.getRag().getMinScore(), dept);
             for (int i = 0; i < vectorHits.size(); i++) {
                 QdrantClientService.SearchHit hit = vectorHits.get(i);
                 double rrf = 1.0 / (60 + i + 1);
@@ -120,9 +128,11 @@ public class RagService {
             log.warn("向量检索降级跳过（将使用全文检索兜底）: {}", e.getMessage());
         }
 
-        // 2. MySQL ngram 全文检索（补齐专有名词、工号、错误码精确召回）
+        // 2. MySQL ngram 全文检索（带部门隔离）
         try {
-            List<DocumentChunk> ftHits = chunkMapper.fullTextSearch(query, limit * 2);
+            List<DocumentChunk> ftHits = "ALL".equalsIgnoreCase(dept)
+                    ? chunkMapper.fullTextSearch(query, limit * 2)
+                    : chunkMapper.fullTextSearchByDepartment(query, dept, limit * 2);
             for (int i = 0; i < ftHits.size(); i++) {
                 DocumentChunk c = ftHits.get(i);
                 double rrf = 1.0 / (60 + i + 1);

@@ -20,20 +20,22 @@ SmartDesk AI 是一个基于 Spring Boot 3 的企业内部知识库问答与工�
 
 ## 主要功能
 
-- **多模型网关与治理**
+- **多模型网关与安全治理**
   - 通过统一的 `LlmProvider` 抽象同时支持本地 Ollama 与 OpenAI 兼容协议接口（通义千问、DeepSeek、OpenAI 等）。
   - 支持按策略路由，云端模型连续超时或报错时触发熔断并自动降级至本地模型。
-  - 支持敏感词检测强制走本地隐私路由，以及手机号、身份证、邮箱、银行卡号的前置正则脱敏。
-- **限流与可观测性**
+  - 支持敏感词检测强制走本地隐私路由、敏感信息前置脱敏，以及 3 层提示词注入防护（输入守卫拦截、`<knowledge_context>` 上下文隔离降权、工具最小权限与写频控）。
+  - 内置热点问答 Redis 缓存（`SemanticCacheService`），重复高频问题毫秒级 0 Token 返回并统计缓存命中率。
+- **限流、反馈闭环与可观测性**
   - 基于 Redis + Lua 脚本实现按用户的原子 QPS 限流，并配合每日 Token 额度统计。
-  - 全链路透传 `X-Trace-Id`（写入 SLF4J MDC），在 MySQL（`ai_audit_log`）记录首字延迟（TTFT）、总耗时、Token 消耗与降级状态。
+  - 全链路透传 `X-Trace-Id`（写入 SLF4J MDC），在 MySQL 记录调用审计日志（`ai_audit_log`）及回答点赞/点踩 Bad Case（`chat_feedback`），同时通过 `/actuator/prometheus` 暴露标准 Prometheus 指标。
 - **异步 RAG 知识库**
-  - 支持 PDF、Markdown、TXT 文档上传，基于 SHA-256 做幂等去重。
+  - 支持 PDF（魔数校验 + 200 页安全上限）、Markdown、TXT 文档上传，基于 SHA-256 做幂等去重。
   - 通过 RabbitMQ（手动 ACK + 死信队列 DLQ）异步完成文档解析、重叠切片、向量化与双写存储。
-  - 检索阶段结合 Qdrant 语义向量检索与 MySQL `ngram` 全文检索，使用 RRF 融合排序并返回页码级引用溯源。
-- **Agent 工具调用与流式对话**
-  - 内置工单查询（`query_ticket`）、自动建单（`create_ticket`）和知识库检索（`search_knowledge_base`）工具。
-  - 基于 Java 21 虚拟线程实现 SSE 流式输出，会话上下文采用 Redis 滑动窗口缓存 + MySQL 持久化。
+  - 支持多轮对话 Query Rewrite（查询改写）与按部门权限隔离的混合检索（Qdrant 语义向量 + MySQL `ngram` 全文 + RRF 融合），返回页码级引用溯源。
+- **Agent 工具调用、长会话记忆与 RBAC**
+  - 内置工单查询（`query_ticket`，含归属校验）、自动建单（`create_ticket`，含枚举白名单）和知识库检索（`search_knowledge_base`）工具。
+  - 基于 Java 21 虚拟线程实现 SSE 流式输出，会话上下文采用 Redis 滑动窗口 + MySQL 持久化 + 超长会话自动摘要压缩。
+  - 内置轻量 HMAC-SHA256 JWT 鉴权与 RBAC（演示账号：`admin/admin123`、`dev/dev123`、`finance/finance123`），前端 Markdown 输出经 DOMPurify 净化防 XSS。
 
 ## 系统架构
 
@@ -134,6 +136,7 @@ mvn spring-boot:run
 
 - **Web 控制台**：`http://localhost:8080`
 - **接口文档（Knife4j）**：`http://localhost:8080/doc.html`
+- **Prometheus 指标**：`http://localhost:8080/actuator/prometheus`
 - **RabbitMQ 管理台**：`http://localhost:15672`（账号/密码：`guest` / `guest`）
 - **Qdrant 控制台**：`http://localhost:6333/dashboard`
 
@@ -141,20 +144,23 @@ mvn spring-boot:run
 
 | 方法 | 路径 | 说明 |
 | :--- | :--- | :--- |
+| `POST` | `/api/auth/login` | 演示账号登录获取 JWT（`admin` / `dev` / `finance`） |
 | `POST` | `/api/chat/stream` | SSE 流式对话（支持 `AUTO` / `RAG` / `AGENT` / `DIRECT` 模式） |
 | `GET` | `/api/chat/sessions` | 获取用户历史会话列表 |
+| `POST` | `/api/feedback` | 提交回答有用/无用反馈（Bad Case 收集） |
 | `POST` | `/api/knowledge/upload` | 上传 PDF / MD / TXT 文档并触发异步解析入库 |
 | `GET` | `/api/knowledge/documents` | 查询文档列表及解析状态 |
-| `GET` | `/api/knowledge/search` | 混合检索测试（Qdrant 向量 + MySQL 全文） |
+| `GET` | `/api/knowledge/documents/{docId}/chunks` | 查看指定文档的全部索引切片 |
+| `GET` | `/api/knowledge/search` | 按部门权限隔离的混合检索测试（Qdrant 向量 + MySQL 全文） |
 | `GET` | `/api/tickets` | 查询工单列表 |
 | `POST` | `/api/tickets` | 创建工单 |
-| `GET` | `/api/metrics/overview` | 获取网关监控指标与近期调用审计日志 |
+| `GET` | `/api/metrics/overview` | 获取网关监控指标、缓存命中率、审计日志与 Bad Case 列表 |
 
 ## 单元测试与性能测试
 
 ### 单元测试与并发基准测试（JUnit 5）
 
-覆盖多模型路由与熔断降级、Redis+Lua 双维度限流、RAG RRF 混合检索融合、多轮 Agent 工具编排，以及基于 Java 21 虚拟线程的高并发压测：
+共 28 项测试，覆盖多模型路由与熔断降级、Redis+Lua 双维度限流、热点问答缓存、RAG RRF 混合检索与部门隔离、多轮 Query Rewrite、长会话摘要压缩、3 层提示词注入防护、JWT/RBAC、Prometheus 指标以及 Java 21 虚拟线程并发压测：
 
 ```bash
 mvn test

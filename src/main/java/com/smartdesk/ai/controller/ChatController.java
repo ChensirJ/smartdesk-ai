@@ -8,6 +8,8 @@ import com.smartdesk.ai.dto.ChatRequest;
 import com.smartdesk.ai.dto.ChatStreamEvent;
 import com.smartdesk.ai.entity.ChatMessage;
 import com.smartdesk.ai.entity.ChatSession;
+import com.smartdesk.ai.security.AuthContext;
+import com.smartdesk.ai.security.AuthUser;
 import com.smartdesk.ai.service.ChatMemoryService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -43,11 +45,13 @@ public class ChatController {
     public SseEmitter streamChat(@Valid @RequestBody ChatRequest request) {
         SseEmitter emitter = new SseEmitter(180_000L);
         String traceId = MDC.get(TraceIdFilter.TRACE_ID_KEY);
+        AuthUser currentUser = AuthContext.get();
 
         sseExecutor.submit(() -> {
             if (traceId != null) {
                 MDC.put(TraceIdFilter.TRACE_ID_KEY, traceId);
             }
+            AuthContext.set(currentUser);
             try {
                 orchestrator.handleStreamChat(request, event -> sendEvent(emitter, event));
                 emitter.complete();
@@ -60,6 +64,7 @@ public class ChatController {
                         .build());
                 emitter.complete();
             } finally {
+                AuthContext.clear();
                 MDC.remove(TraceIdFilter.TRACE_ID_KEY);
             }
         });
@@ -68,8 +73,11 @@ public class ChatController {
 
     @Operation(summary = "查询用户历史会话列表")
     @GetMapping("/sessions")
-    public ApiResponse<List<ChatSession>> listSessions(@RequestParam(defaultValue = "demo-user") String userId) {
-        return ApiResponse.ok(memoryService.listSessions(userId));
+    public ApiResponse<List<ChatSession>> listSessions(@RequestParam(required = false) String userId) {
+        String effectiveUser = !"demo-user".equals(AuthContext.username())
+                ? AuthContext.username()
+                : (userId == null || userId.isBlank() ? "demo-user" : userId);
+        return ApiResponse.ok(memoryService.listSessions(effectiveUser));
     }
 
     @Operation(summary = "查询指定会话的完整消息记录")

@@ -27,6 +27,8 @@ public class ChatStreamEvent {
     private String model;
     private String routeReason;
     private Boolean fallbackUsed;
+    private Boolean cacheHit;
+    private String rewrittenQuery;
     private Long ttftMs;
     private Long totalLatencyMs;
     private List<CitationDto> citations;

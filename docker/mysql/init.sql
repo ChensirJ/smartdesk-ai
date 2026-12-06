@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS chat_session (
     user_id         VARCHAR(64)  NOT NULL DEFAULT 'demo-user' COMMENT '用户ID',
     title           VARCHAR(200) NOT NULL DEFAULT '新对话' COMMENT '会话标题',
     mode            VARCHAR(32)  NOT NULL DEFAULT 'AUTO' COMMENT 'AUTO/RAG/AGENT/DIRECT',
+    summary         TEXT         NULL COMMENT '长会话自动压缩摘要',
     created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_user_updated (user_id, updated_at DESC)
@@ -54,6 +55,7 @@ CREATE TABLE IF NOT EXISTS document_chunk (
     chunk_id        VARCHAR(64)  NOT NULL UNIQUE COMMENT '切片UUID（与Qdrant Point ID一致）',
     doc_id          VARCHAR(64)  NOT NULL COMMENT '所属文档ID',
     file_name       VARCHAR(255) NOT NULL COMMENT '冗余文件名便于引用展示',
+    department      VARCHAR(64)  NOT NULL DEFAULT 'ALL' COMMENT '部门权限隔离',
     chunk_index     INT          NOT NULL COMMENT '切片序号',
     page_number     INT          NOT NULL DEFAULT 1 COMMENT '所在页码',
     content         TEXT         NOT NULL COMMENT '切片原文',
@@ -90,6 +92,7 @@ CREATE TABLE IF NOT EXISTS ai_audit_log (
     model_name      VARCHAR(64)  NOT NULL COMMENT '模型名称',
     route_reason    VARCHAR(128) NOT NULL COMMENT '路由原因（如LOCAL_PRIVACY/CLOUD_FALLBACK）',
     fallback_used   TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '是否触发降级',
+    cache_hit       TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '是否命中问答缓存',
     prompt_tokens   INT          NOT NULL DEFAULT 0,
     completion_tokens INT        NOT NULL DEFAULT 0,
     ttft_ms         BIGINT       NOT NULL DEFAULT 0 COMMENT '首字延迟(ms)',
@@ -107,3 +110,35 @@ INSERT IGNORE INTO support_ticket (ticket_no, user_id, title, description, categ
 ('TK-20260001', 'demo-user', 'VPN 无法连接内网 GitLab', 'MacBook 连接公司 SSL VPN 后提示证书校验失败，无法拉取代码。', 'NETWORK', 'HIGH', 'IN_PROGRESS', '张工-运维组'),
 ('TK-20260002', 'demo-user', '申请开通测试环境 MySQL 只读权限', '研发订单模块排障需要开通 staging-mysql-01 只读账号。', 'ACCESS', 'MEDIUM', 'RESOLVED', '李工-DBA组'),
 ('TK-20260003', 'demo-user', '报销系统发票识别异常', '上传电子增值税普通发票 PDF 后金额解析为空。', 'FINANCE_SYS', 'LOW', 'OPEN', '王工-财务研发');
+
+-- 7. 系统用户与 RBAC 角色表
+CREATE TABLE IF NOT EXISTS sys_user (
+    id              BIGINT PRIMARY KEY AUTO_INCREMENT,
+    username        VARCHAR(64)  NOT NULL UNIQUE,
+    password_hash   VARCHAR(128) NOT NULL,
+    display_name    VARCHAR(64)  NOT NULL,
+    role            VARCHAR(32)  NOT NULL DEFAULT 'USER',
+    department      VARCHAR(64)  NOT NULL DEFAULT 'ALL',
+    created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='系统用户与RBAC角色表';
+
+INSERT IGNORE INTO sys_user (username, password_hash, display_name, role, department) VALUES
+('admin', '240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9', '系统管理员', 'ADMIN', 'ALL'),
+('dev', '87274af01876341455b32d805946f272871bb42effa6604dccf28bb027afa82b', '张研发', 'USER', 'R&D'),
+('finance', '48f7312924d74358e75294e3b3613f2319d99e944184b69550f528577ca082fb', '李财务', 'USER', 'FINANCE');
+
+-- 8. 对话反馈与 Bad Case 收集表
+CREATE TABLE IF NOT EXISTS chat_feedback (
+    id              BIGINT PRIMARY KEY AUTO_INCREMENT,
+    trace_id        VARCHAR(64)  NOT NULL,
+    session_id      VARCHAR(64)  NULL,
+    user_id         VARCHAR(64)  NOT NULL DEFAULT 'demo-user',
+    rating          TINYINT      NOT NULL COMMENT '1=有用 -1=无用(BadCase)',
+    reason          VARCHAR(500) NULL,
+    question        TEXT         NULL,
+    answer          MEDIUMTEXT   NULL,
+    model_used      VARCHAR(64)  NULL,
+    created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_rating_created (rating, created_at DESC),
+    INDEX idx_trace (trace_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='对话反馈与BadCase收集表';

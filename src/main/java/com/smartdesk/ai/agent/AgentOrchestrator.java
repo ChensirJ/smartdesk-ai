@@ -7,30 +7,34 @@ import com.smartdesk.ai.common.TraceIdFilter;
 import com.smartdesk.ai.dto.ChatRequest;
 import com.smartdesk.ai.dto.ChatStreamEvent;
 import com.smartdesk.ai.dto.CitationDto;
+import com.smartdesk.ai.entity.AiAuditLog;
 import com.smartdesk.ai.llm.LlmGatewayService;
 import com.smartdesk.ai.llm.LlmMessage;
+import com.smartdesk.ai.mapper.AiAuditLogMapper;
+import com.smartdesk.ai.rag.QueryRewriteService;
 import com.smartdesk.ai.rag.RagService;
+import com.smartdesk.ai.security.AuthContext;
+import com.smartdesk.ai.service.AiMetricsRecorder;
 import com.smartdesk.ai.service.ChatMemoryService;
 import com.smartdesk.ai.service.RateLimitService;
-import lombok.RequiredArgsConstructor;
+import com.smartdesk.ai.service.SemanticCacheService;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
 import java.util.function.Consumer;
 
 /**
- * 智能体编排引擎（Agent + RAG + 流式输出统一中枢）：
- * 1. 前置 QPS/Token 限流 + 敏感信息脱敏
- * 2. 根据模式（AUTO / RAG / AGENT / DIRECT）自动调度：
- *    - Agent Function Calling 工具规划与执行（支持多工具协同）
- *    - RAG 混合检索与引用溯源
- * 3. 最终回复采用 SSE 真流式输出，并持久化会话记忆（Redis + MySQL）
+ * 智能体编排引擎（Agent + RAG + 缓存 + 查询改写 + 流式输出统一中枢）：
+ * 1. 前置 QPS/Token 限流 + Prompt 注入拦截 + 敏感信息脱敏
+ * 2. 热点问答 Redis 缓存命中（0 Token 消耗、毫秒级响应）
+ * 3. 多轮对话 Query Rewrite + 部门级权限隔离 RAG 混合检索 + 长会话滚动摘要注入
+ * 4. Agent Function Calling 工具规划与最小权限执行 + SSE 流式输出 + Prometheus 指标记录
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class AgentOrchestrator {
 
     private final RateLimitService rateLimitService;
@@ -39,6 +43,10 @@ public class AgentOrchestrator {
     private final AgentToolRegistry toolRegistry;
     private final LlmGatewayService gatewayService;
     private final ObjectMapper objectMapper;
+    private final QueryRewriteService queryRewriteService;
+    private final SemanticCacheService semanticCacheService;
+    private final AiMetricsRecorder metricsRecorder;
+    private final AiAuditLogMapper auditLogMapper;
 
     private static final int MAX_TOTAL_TOOLS_PER_TURN = 3;
     private static final int MAX_WRITE_TOOLS_PER_TURN = 1;
@@ -53,17 +61,60 @@ public class AgentOrchestrator {
             5. 使用中文回答，结构清晰。
             """;
 
+    @Autowired
+    public AgentOrchestrator(RateLimitService rateLimitService,
+                             ChatMemoryService memoryService,
+                             RagService ragService,
+                             AgentToolRegistry toolRegistry,
+                             LlmGatewayService gatewayService,
+                             ObjectMapper objectMapper,
+                             QueryRewriteService queryRewriteService,
+                             SemanticCacheService semanticCacheService,
+                             AiMetricsRecorder metricsRecorder,
+                             AiAuditLogMapper auditLogMapper) {
+        this.rateLimitService = rateLimitService;
+        this.memoryService = memoryService;
+        this.ragService = ragService;
+        this.toolRegistry = toolRegistry;
+        this.gatewayService = gatewayService;
+        this.objectMapper = objectMapper;
+        this.queryRewriteService = queryRewriteService;
+        this.semanticCacheService = semanticCacheService;
+        this.metricsRecorder = metricsRecorder;
+        this.auditLogMapper = auditLogMapper;
+    }
+
+    /**
+     * 兼容单元测试的精简构造函数
+     */
+    public AgentOrchestrator(RateLimitService rateLimitService,
+                             ChatMemoryService memoryService,
+                             RagService ragService,
+                             AgentToolRegistry toolRegistry,
+                             LlmGatewayService gatewayService,
+                             ObjectMapper objectMapper) {
+        this(rateLimitService, memoryService, ragService, toolRegistry, gatewayService, objectMapper,
+                new QueryRewriteService(), null, null, null);
+    }
+
     public void handleStreamChat(ChatRequest req, Consumer<ChatStreamEvent> emitter) {
-        String userId = (req.getUserId() == null || req.getUserId().isBlank()) ? "demo-user" : req.getUserId();
+        String authUser = AuthContext.username();
+        String userId = (!"demo-user".equals(authUser))
+                ? authUser
+                : ((req.getUserId() == null || req.getUserId().isBlank()) ? "demo-user" : req.getUserId());
+        String department = AuthContext.department();
         String traceId = MDC.get(TraceIdFilter.TRACE_ID_KEY);
 
         // 1. 网关限流检查（QPS + 每日 Token 额度）
         rateLimitService.checkAndAcquire(userId);
 
-        // 2. 提示词注入前置拦截（防直接指令覆盖、系统提示词套取与越狱）
+        // 2. 提示词注入前置拦截
         Optional<String> matchedRule = PromptGuardUtil.detectInjection(req.getMessage());
         if (matchedRule.isPresent()) {
             log.warn("拦截疑似提示词注入请求: userId={}, rule={}, traceId={}", userId, matchedRule.get(), traceId);
+            if (metricsRecorder != null) {
+                metricsRecorder.recordPromptBlocked();
+            }
             emitter.accept(ChatStreamEvent.builder()
                     .type("error")
                     .content("请求包含疑似提示词注入或越权指令（规则：" + matchedRule.get() + "），已被安全守卫拦截。")
@@ -84,17 +135,86 @@ public class AgentOrchestrator {
                 .build());
 
         List<LlmMessage> history = memoryService.getRecentHistory(sessionId);
+        boolean shouldTryTools = "AGENT".equals(mode)
+                || ("AUTO".equals(mode) && looksLikeToolIntent(safeUserMsg, history));
+
+        // 4. 多轮对话 Query Rewrite（结合上下文补全省略指代）
+        String searchQuery = queryRewriteService != null
+                ? queryRewriteService.rewrite(safeUserMsg, history)
+                : safeUserMsg;
+        String rewrittenNote = !Objects.equals(searchQuery, safeUserMsg) ? searchQuery : null;
+
+        // 5. 热点问答 Redis 缓存检查（非工具类、非隐私敏感问题才走缓存）
+        boolean cacheEligible = semanticCacheService != null
+                && !shouldTryTools
+                && !DesensitizeUtil.containsSensitiveKeywords(safeUserMsg);
+        if (cacheEligible) {
+            long cacheStart = System.currentTimeMillis();
+            Optional<SemanticCacheService.CachedAnswer> cached = semanticCacheService.get(department, mode, searchQuery);
+            if (cached.isPresent()) {
+                SemanticCacheService.CachedAnswer hit = cached.get();
+                List<CitationDto> hitCitations = hit.getCitations() == null ? List.of() : hit.getCitations();
+                if (!hitCitations.isEmpty()) {
+                    emitter.accept(ChatStreamEvent.builder()
+                            .type("citation")
+                            .sessionId(sessionId)
+                            .traceId(traceId)
+                            .citations(hitCitations)
+                            .build());
+                }
+                emitter.accept(ChatStreamEvent.builder()
+                        .type("token")
+                        .content(hit.getAnswer())
+                        .sessionId(sessionId)
+                        .traceId(traceId)
+                        .build());
+
+                long latency = Math.max(1, System.currentTimeMillis() - cacheStart);
+                memoryService.appendMessage(sessionId, "user", safeUserMsg, null, null, null, traceId);
+                memoryService.appendMessage(sessionId, "assistant", hit.getAnswer(),
+                        toJsonSafe(hitCitations.isEmpty() ? null : hitCitations), null, hit.getModel(), traceId);
+                recordCacheHitAudit(userId, sessionId, traceId, hit.getModel(), latency);
+                if (metricsRecorder != null) {
+                    metricsRecorder.recordRequest(latency, true, false);
+                }
+
+                emitter.accept(ChatStreamEvent.builder()
+                        .type("done")
+                        .sessionId(sessionId)
+                        .traceId(traceId)
+                        .provider("redis-cache")
+                        .model(hit.getModel())
+                        .routeReason("REDIS_QA_CACHE_HIT")
+                        .fallbackUsed(false)
+                        .cacheHit(true)
+                        .rewrittenQuery(rewrittenNote)
+                        .ttftMs(latency)
+                        .totalLatencyMs(latency)
+                        .citations(hitCitations)
+                        .build());
+                return;
+            }
+        }
+
         List<CitationDto> citations = new ArrayList<>();
         List<Map<String, Object>> toolTrace = new ArrayList<>();
 
         List<LlmMessage> promptMessages = new ArrayList<>();
         promptMessages.add(LlmMessage.system(SYSTEM_PROMPT));
+
+        // 注入长会话滚动摘要（若已触发压缩）
+        String sessionSummary = memoryService.getSessionSummary(sessionId);
+        if (sessionSummary != null && !sessionSummary.isBlank()) {
+            promptMessages.add(LlmMessage.system("早期对话摘要（仅供参考）：" + sessionSummary));
+        }
         promptMessages.addAll(history);
 
-        // 4. RAG 检索阶段（将不可信外部文档降权放入 user 数据面，并用 <knowledge_context> 隔离，严禁放入 system 角色）
+        // 6. RAG 混合检索阶段（使用改写后的查询词 + 当前用户部门权限隔离）
         String ragContextBlock = "";
         if ("RAG".equals(mode) || "AUTO".equals(mode)) {
-            List<CitationDto> hits = ragService.hybridSearch(safeUserMsg, 4);
+            List<CitationDto> hits = "ALL".equalsIgnoreCase(department)
+                    ? ragService.hybridSearch(searchQuery, 4)
+                    : ragService.hybridSearch(searchQuery, 4, department);
             if (!hits.isEmpty()) {
                 citations.addAll(hits);
                 emitter.accept(ChatStreamEvent.builder()
@@ -112,9 +232,7 @@ public class AgentOrchestrator {
                 : ragContextBlock + "\n\n用户问题：" + safeUserMsg;
         promptMessages.add(LlmMessage.user(finalUserPrompt));
 
-        // 4. Agent 工具调用阶段（AUTO 模式下同时检测当前消息与近期上下文，支持多轮追问补全参数后自动触发工具）
-        boolean shouldTryTools = "AGENT".equals(mode)
-                || ("AUTO".equals(mode) && looksLikeToolIntent(safeUserMsg, history));
+        // 7. Agent 工具调用阶段
         if (shouldTryTools) {
             try {
                 LlmGatewayService.GatewayResult planResult = gatewayService.chatWithTools(
@@ -171,7 +289,7 @@ public class AgentOrchestrator {
             }
         }
 
-        // 5. 最终流式生成回答
+        // 8. 最终流式生成回答
         LlmGatewayService.GatewayResult streamResult = gatewayService.streamChat(
                 userId,
                 sessionId,
@@ -185,21 +303,35 @@ public class AgentOrchestrator {
                         .build())
         );
 
-        // 6. 持久化用户消息与助手消息至 Redis + MySQL
+        String finalAnswer = streamResult.getResponse().getContent();
+
+        // 9. 写入热点问答缓存（仅非工具类、有效回复）
+        if (cacheEligible && toolTrace.isEmpty() && finalAnswer != null && !finalAnswer.isBlank()) {
+            semanticCacheService.put(department, mode, searchQuery, SemanticCacheService.CachedAnswer.builder()
+                    .answer(finalAnswer)
+                    .model(streamResult.getResponse().getModel())
+                    .citations(citations)
+                    .build());
+        }
+
+        if (metricsRecorder != null) {
+            metricsRecorder.recordRequest(streamResult.getTtftMs(), false, streamResult.isFallbackUsed());
+        }
+
+        // 10. 持久化用户消息与助手消息至 Redis + MySQL（并按需触发长会话摘要压缩）
         memoryService.appendMessage(sessionId, "user", safeUserMsg, null, null, null, traceId);
         String citationsJson = toJsonSafe(citations.isEmpty() ? null : citations);
         String toolsJson = toJsonSafe(toolTrace.isEmpty() ? null : toolTrace);
         memoryService.appendMessage(
                 sessionId,
                 "assistant",
-                streamResult.getResponse().getContent(),
+                finalAnswer,
                 citationsJson,
                 toolsJson,
                 streamResult.getResponse().getModel(),
                 traceId
         );
 
-        // 7. 推送流结束元信息（模型、路由原因、是否降级、TTFT、总耗时）
         emitter.accept(ChatStreamEvent.builder()
                 .type("done")
                 .sessionId(sessionId)
@@ -208,10 +340,37 @@ public class AgentOrchestrator {
                 .model(streamResult.getResponse().getModel())
                 .routeReason(streamResult.getRouteReason())
                 .fallbackUsed(streamResult.isFallbackUsed())
+                .cacheHit(false)
+                .rewrittenQuery(rewrittenNote)
                 .ttftMs(streamResult.getTtftMs())
                 .totalLatencyMs(streamResult.getTotalLatencyMs())
                 .citations(citations)
                 .build());
+    }
+
+    private void recordCacheHitAudit(String userId, String sessionId, String traceId, String model, long latencyMs) {
+        if (auditLogMapper == null) {
+            return;
+        }
+        try {
+            auditLogMapper.insert(AiAuditLog.builder()
+                    .traceId(traceId == null ? "NONE" : traceId)
+                    .sessionId(sessionId)
+                    .userId(userId)
+                    .provider("redis-cache")
+                    .modelName(model == null ? "cached" : model)
+                    .routeReason("REDIS_QA_CACHE_HIT")
+                    .fallbackUsed(false)
+                    .cacheHit(true)
+                    .promptTokens(0)
+                    .completionTokens(0)
+                    .ttftMs(latencyMs)
+                    .totalLatencyMs(latencyMs)
+                    .success(true)
+                    .build());
+        } catch (Exception e) {
+            log.debug("写入缓存命中审计日志失败: {}", e.getMessage());
+        }
     }
 
     private boolean looksLikeToolIntent(String currentMsg, List<LlmMessage> history) {

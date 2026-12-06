@@ -5,6 +5,72 @@ const app = createApp({
     setup() {
         const USER_ID = 'demo-user';
 
+        // 登录态与 RBAC
+        const authToken = ref(localStorage.getItem('smartdesk_token') || '');
+        const currentUser = ref({ username: 'demo-user', displayName: '访客体验账号', role: 'USER', department: 'ALL' });
+        const loginDialogVisible = ref(false);
+        const loggingIn = ref(false);
+        const loginForm = reactive({ username: '', password: '' });
+
+        const authFetch = (url, options = {}) => {
+            const headers = { ...(options.headers || {}) };
+            if (authToken.value) {
+                headers['Authorization'] = `Bearer ${authToken.value}`;
+            }
+            return fetch(url, { ...options, headers });
+        };
+
+        const loadCurrentUser = async () => {
+            try {
+                const res = await authFetch('/api/auth/me').then(r => r.json());
+                if (res.code === 200 && res.data) {
+                    currentUser.value = res.data;
+                }
+            } catch (_) {}
+        };
+
+        const submitLogin = async () => {
+            if (!loginForm.username.trim() || !loginForm.password) {
+                ElMessage.warning('请输入用户名和密码');
+                return;
+            }
+            loggingIn.value = true;
+            try {
+                const res = await fetch('/api/auth/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(loginForm)
+                }).then(r => r.json());
+                if (res.code === 200 && res.data) {
+                    authToken.value = res.data.token;
+                    currentUser.value = res.data.user;
+                    localStorage.setItem('smartdesk_token', res.data.token);
+                    loginDialogVisible.value = false;
+                    ElMessage.success(`已切换为 ${res.data.user.displayName} (${res.data.user.role})`);
+                    loadSessions();
+                } else {
+                    ElMessage.error(res.message || '登录失败');
+                }
+            } finally {
+                loggingIn.value = false;
+            }
+        };
+
+        const quickLogin = (username, password) => {
+            loginForm.username = username;
+            loginForm.password = password;
+            submitLogin();
+        };
+
+        const logout = () => {
+            authToken.value = '';
+            localStorage.removeItem('smartdesk_token');
+            currentUser.value = { username: 'demo-user', displayName: '访客体验账号', role: 'USER', department: 'ALL' };
+            loginDialogVisible.value = false;
+            ElMessage.info('已切换为访客模式');
+            loadSessions();
+        };
+
         const activeTab = ref('chat');
         const currentSessionId = ref(null);
         const sessions = ref([]);
@@ -189,7 +255,7 @@ const app = createApp({
 
         const loadSessions = async () => {
             try {
-                const res = await fetch(`/api/chat/sessions?userId=${USER_ID}`).then(r => r.json());
+                const res = await authFetch(`/api/chat/sessions?userId=${encodeURIComponent(currentUser.value.username)}`).then(r => r.json());
                 sessions.value = res.data || [];
             } catch (_) {}
         };
@@ -242,12 +308,12 @@ const app = createApp({
             scrollToBottom();
 
             try {
-                const resp = await fetch('/api/chat/stream', {
+                const resp = await authFetch('/api/chat/stream', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         sessionId: currentSessionId.value,
-                        userId: USER_ID,
+                        userId: currentUser.value.username,
                         message: text,
                         mode: chatMode.value,
                         routePreference: routePreference.value
@@ -289,6 +355,8 @@ const app = createApp({
                                 model: ev.model,
                                 routeReason: ev.routeReason,
                                 fallbackUsed: ev.fallbackUsed,
+                                cacheHit: ev.cacheHit,
+                                rewrittenQuery: ev.rewrittenQuery,
                                 ttftMs: ev.ttftMs,
                                 totalLatencyMs: ev.totalLatencyMs,
                                 traceId: ev.traceId
@@ -305,6 +373,40 @@ const app = createApp({
                 assistantMsg.streaming = false;
                 isStreaming.value = false;
                 scrollToBottom();
+            }
+        };
+
+        const submitFeedback = async (msg, idx, rating) => {
+            let reason = '';
+            if (rating < 0) {
+                try {
+                    const promptRes = await ElMessageBox.prompt('可选：告诉我们回答不准确的地方，用于后续调优', '记录 Bad Case', {
+                        confirmButtonText: '提交反馈',
+                        cancelButtonText: '跳过',
+                        inputPlaceholder: '例如：未命中正确文档 / 回答偏题'
+                    });
+                    reason = promptRes.value || '';
+                } catch (_) {
+                    return;
+                }
+            }
+            const prevUserMsg = idx > 0 && messages.value[idx - 1].role === 'user' ? messages.value[idx - 1].content : '';
+            const res = await authFetch('/api/feedback', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    traceId: msg.meta?.traceId || 'NONE',
+                    sessionId: currentSessionId.value,
+                    rating,
+                    reason,
+                    question: prevUserMsg,
+                    answer: msg.content,
+                    modelUsed: msg.meta?.model || ''
+                })
+            }).then(r => r.json());
+            if (res.code === 200) {
+                msg.feedback = rating;
+                ElMessage.success(rating > 0 ? '感谢反馈' : '已记录至 Bad Case 列表');
             }
         };
 
@@ -351,7 +453,11 @@ const app = createApp({
                 await ElMessageBox.confirm(`确认删除文档《${row.fileName}》及其向量索引？`, '删除确认', {
                     type: 'warning'
                 });
-                await fetch(`/api/knowledge/documents/${row.docId}`, { method: 'DELETE' });
+                const res = await authFetch(`/api/knowledge/documents/${row.docId}`, { method: 'DELETE' }).then(r => r.json());
+                if (res.code !== 200) {
+                    ElMessage.error(res.message || '删除失败');
+                    return;
+                }
                 ElMessage.success('已删除');
                 loadDocuments();
             } catch (_) {}
@@ -361,7 +467,7 @@ const app = createApp({
             if (!ragQuery.value.trim()) return;
             searchingRag.value = true;
             try {
-                const res = await fetch(`/api/knowledge/search?query=${encodeURIComponent(ragQuery.value.trim())}&topK=4`)
+                const res = await authFetch(`/api/knowledge/search?query=${encodeURIComponent(ragQuery.value.trim())}&topK=4`)
                     .then(r => r.json());
                 ragSearchResults.value = res.data || [];
             } finally {
@@ -445,10 +551,11 @@ const app = createApp({
         const ticketStepActive = (s) => (s === 'RESOLVED' || s === 'CLOSED' ? 3 : (s === 'IN_PROGRESS' ? 2 : 1));
 
         onMounted(() => {
-            loadSessions();
+            loadCurrentUser().then(loadSessions);
         });
 
         return {
+            authToken, currentUser, loginDialogVisible, loggingIn, loginForm, submitLogin, quickLogin, logout,
             activeTab, currentSessionId, sessions,
             chatMode, routePreference, chatInput, isStreaming, messages, chatScrollRef, starterPrompts,
             citationDrawerVisible, activeCitations, highlightedCitationIndex,
@@ -459,7 +566,7 @@ const app = createApp({
             ticketDetailVisible, activeTicket, openTicketDetail,
             ticketDialogVisible, creatingTicket, newTicketForm,
             metrics,
-            renderMarkdown, handleTabChange, startNewChat, openSession, useStarter, sendMessage, openCitationDrawer,
+            renderMarkdown, handleTabChange, startNewChat, openSession, useStarter, sendMessage, submitFeedback, openCitationDrawer,
             loadDocuments, handleFileUpload, deleteDoc, runHybridSearch,
             loadTickets, submitNewTicket, changeTicketStatus,
             loadMetrics, formatTime, formatBytes, docStatusType, docStatusLabel, deptLabel, ticketStatusType, priorityType,

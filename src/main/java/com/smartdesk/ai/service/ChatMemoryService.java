@@ -29,6 +29,7 @@ import java.util.UUID;
 public class ChatMemoryService {
 
     private static final int MAX_WINDOW_MESSAGES = 8;
+    private static final int SUMMARY_TRIGGER_COUNT = 10;
     private static final Duration CACHE_TTL = Duration.ofHours(6);
 
     private final StringRedisTemplate redisTemplate;
@@ -103,6 +104,56 @@ public class ChatMemoryService {
             history.remove(0);
         }
         saveToCache(sessionId, history);
+        compressSummaryIfNeeded(sessionId);
+    }
+
+    public String getSessionSummary(String sessionId) {
+        ChatSession session = sessionMapper.selectOne(
+                new LambdaQueryWrapper<ChatSession>().eq(ChatSession::getSessionId, sessionId)
+        );
+        return session != null ? session.getSummary() : null;
+    }
+
+    /**
+     * 长会话自动摘要压缩：当会话消息超过滑动窗口阈值时，将早期对话提炼为滚动摘要并写入 chat_session.summary，
+     * 避免 4B 本地模型上下文超长同时保留早期关键信息
+     */
+    public void compressSummaryIfNeeded(String sessionId) {
+        try {
+            Long totalCount = messageMapper.selectCount(
+                    new LambdaQueryWrapper<ChatMessage>().eq(ChatMessage::getSessionId, sessionId)
+            );
+            if (totalCount == null || totalCount < SUMMARY_TRIGGER_COUNT) {
+                return;
+            }
+            List<ChatMessage> all = getSessionMessages(sessionId);
+            int overflow = all.size() - MAX_WINDOW_MESSAGES;
+            if (overflow <= 0) {
+                return;
+            }
+            StringBuilder summary = new StringBuilder();
+            for (int i = 0; i < overflow; i++) {
+                ChatMessage m = all.get(i);
+                String roleLabel = "user".equals(m.getRole()) ? "用户" : "助手";
+                String text = m.getContent() == null ? "" : m.getContent().replaceAll("\\s+", " ").trim();
+                if (text.length() > 60) {
+                    text = text.substring(0, 60) + "...";
+                }
+                summary.append(roleLabel).append(": ").append(text).append("；");
+                if (summary.length() > 420) {
+                    break;
+                }
+            }
+            ChatSession session = sessionMapper.selectOne(
+                    new LambdaQueryWrapper<ChatSession>().eq(ChatSession::getSessionId, sessionId)
+            );
+            if (session != null) {
+                session.setSummary(summary.toString());
+                sessionMapper.updateById(session);
+            }
+        } catch (Exception e) {
+            log.debug("长会话摘要压缩跳过: {}", e.getMessage());
+        }
     }
 
     public List<ChatSession> listSessions(String userId) {

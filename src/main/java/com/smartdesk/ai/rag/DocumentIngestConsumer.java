@@ -80,6 +80,7 @@ public class DocumentIngestConsumer {
                         .chunkId(chunkId)
                         .docId(docId)
                         .fileName(doc.getFileName())
+                        .department(doc.getDepartment() == null ? "ALL" : doc.getDepartment())
                         .chunkIndex(c.getChunkIndex())
                         .pageNumber(c.getPageNumber())
                         .content(c.getContent())

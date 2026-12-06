@@ -72,6 +72,22 @@ smartdesk:
       chunk-overlap: 80
       top-k: 4
       min-score: 0.25
+    auth:
+      jwt-secret: ${JWT_SECRET:SmartDeskAI-2026-SecretKey-ChangeInProd-32BytesMin}
+      expire-hours: 24
+      strict: ${AUTH_STRICT:false}
+    cache:
+      enabled: true
+      ttl-minutes: 30
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  metrics:
+    tags:
+      application: smartdesk-ai
 
 logging:
   pattern:

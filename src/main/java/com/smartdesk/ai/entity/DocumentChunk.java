@@ -21,6 +21,7 @@ public class DocumentChunk {
     private String chunkId;
     private String docId;
     private String fileName;
+    private String department;
     private Integer chunkIndex;
     private Integer pageNumber;
     private String content;

@@ -99,6 +99,10 @@ public class QdrantClientService {
     }
 
     public List<SearchHit> search(List<Double> queryVector, int limit, double minScore) {
+        return search(queryVector, limit, minScore, "ALL");
+    }
+
+    public List<SearchHit> search(List<Double> queryVector, int limit, double minScore, String department) {
         String baseUrl = aiProperties.getRag().getQdrantUrl();
         String collection = aiProperties.getRag().getCollectionName();
 
@@ -107,6 +111,15 @@ public class QdrantClientService {
         body.put("limit", limit);
         body.put("with_payload", true);
         body.put("score_threshold", minScore);
+        // 部门级权限隔离：非 ALL 部门仅允许召回 ALL 公共文档 + 本部门文档
+        if (department != null && !department.isBlank() && !"ALL".equalsIgnoreCase(department)) {
+            body.put("filter", Map.of(
+                    "should", List.of(
+                            Map.of("key", "department", "match", Map.of("value", "ALL")),
+                            Map.of("key", "department", "match", Map.of("value", department))
+                    )
+            ));
+        }
 
         try {
             String raw = webClient.post()

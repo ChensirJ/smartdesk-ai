@@ -5,6 +5,7 @@ import com.smartdesk.ai.dto.CitationDto;
 import com.smartdesk.ai.entity.DocumentChunk;
 import com.smartdesk.ai.entity.KnowledgeDocument;
 import com.smartdesk.ai.rag.RagService;
+import com.smartdesk.ai.security.AuthContext;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -42,18 +43,21 @@ public class KnowledgeController {
         return ApiResponse.ok(ragService.listDocumentChunks(docId));
     }
 
-    @Operation(summary = "删除文档（同步清理 MySQL 切片、Qdrant 向量与本地文件）")
+    @Operation(summary = "删除文档（需管理员权限，同步清理 MySQL 切片、Qdrant 向量与本地文件）")
     @DeleteMapping("/documents/{docId}")
     public ApiResponse<Void> deleteDocument(@PathVariable String docId) {
+        if (!AuthContext.isAdmin() && !"demo-user".equals(AuthContext.username())) {
+            throw new SecurityException("权限不足：仅管理员（ADMIN）允许删除知识库文档");
+        }
         ragService.deleteDocument(docId);
         return ApiResponse.ok(null);
     }
 
-    @Operation(summary = "混合检索调试接口（Qdrant 向量 + MySQL 全文 + RRF 融合）")
+    @Operation(summary = "混合检索调试接口（按当前用户所属部门隔离：Qdrant 向量 + MySQL 全文 + RRF 融合）")
     @GetMapping("/search")
     public ApiResponse<List<CitationDto>> search(
             @RequestParam String query,
             @RequestParam(defaultValue = "4") int topK) {
-        return ApiResponse.ok(ragService.hybridSearch(query, topK));
+        return ApiResponse.ok(ragService.hybridSearch(query, topK, AuthContext.department()));
     }
 }

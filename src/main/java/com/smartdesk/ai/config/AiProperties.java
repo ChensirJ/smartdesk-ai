@@ -18,6 +18,8 @@ public class AiProperties {
     private CircuitBreakerConfig circuitBreaker = new CircuitBreakerConfig();
     private RateLimitConfig rateLimit = new RateLimitConfig();
     private RagConfig rag = new RagConfig();
+    private AuthConfig auth = new AuthConfig();
+    private CacheConfig cache = new CacheConfig();
 
     @Data
     public static class OllamaConfig {
@@ -57,5 +59,18 @@ public class AiProperties {
         private int chunkOverlap = 80;
         private int topK = 4;
         private double minScore = 0.25;
+    }
+
+    @Data
+    public static class AuthConfig {
+        private String jwtSecret = "SmartDeskAI-2026-SecretKey-ChangeInProd-32BytesMin";
+        private int expireHours = 24;
+        private boolean strict = false;
+    }
+
+    @Data
+    public static class CacheConfig {
+        private boolean enabled = true;
+        private int ttlMinutes = 30;
     }
 }

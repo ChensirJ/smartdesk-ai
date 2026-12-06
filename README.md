@@ -20,20 +20,23 @@ SmartDesk AI is a Java backend service for internal knowledge base Q&A and IT/su
 
 ## Features
 
-- **Multi-Model LLM Gateway**
+- **Multi-Model LLM Gateway & Guardrails**
   - Unified `LlmProvider` abstraction supporting local Ollama models and OpenAI-compatible APIs (OpenAI, Qwen/DashScope, DeepSeek, etc.).
   - Configurable routing with circuit-breaker fallback to a local model when upstream cloud APIs fail or time out.
-  - Sensitive-keyword detection to keep private queries on the local model, plus regex-based masking for phone numbers, IDs, emails, and bank cards.
-- **Rate Limiting & Observability**
+  - Sensitive-keyword detection to keep private queries on the local model, regex-based PII masking, and 3-layer prompt injection defense (input guard, `<knowledge_context>` delimiter isolation, and tool least-privilege/write-call throttling).
+  - Hot Q&A Redis cache (`SemanticCacheService`) for repeat questions with zero-token fast responses and cache hit rate tracking.
+- **Rate Limiting, Feedback & Observability**
   - Per-user QPS limiting via Redis + Lua script and daily token quota tracking.
-  - Request `TraceId` propagation (`X-Trace-Id` / MDC) and audit logging in MySQL (`ai_audit_log`) capturing TTFT, total latency, token usage, and fallback events.
+  - Request `TraceId` propagation (`X-Trace-Id` / MDC), MySQL audit logs (`ai_audit_log`), answer up/down feedback (`chat_feedback` Bad Case collection), and Prometheus metrics exposed at `/actuator/prometheus`.
 - **Asynchronous RAG Pipeline**
-  - Supports PDF, Markdown, and plain text uploads with SHA-256 deduplication.
+  - Supports PDF (magic-byte validated, 200-page cap), Markdown, and plain text uploads with SHA-256 deduplication.
   - Decouples parsing, chunking, embedding, and indexing through RabbitMQ (manual ACK + DLQ).
-  - Hybrid retrieval combining Qdrant vector search and MySQL `ngram` full-text search with Reciprocal Rank Fusion (RRF), returning page-level citations.
-- **Agent Tool Calling**
-  - Built-in tools for querying tickets (`query_ticket`), creating tickets (`create_ticket`), and searching the knowledge base (`search_knowledge_base`).
-  - Streaming responses over Server-Sent Events (SSE) backed by Java 21 virtual threads, with Redis sliding-window session memory and MySQL persistence.
+  - Multi-turn query rewriting (`QueryRewriteService`) and department-scoped hybrid retrieval combining Qdrant vector search and MySQL `ngram` full-text search with RRF fusion and page-level citations.
+- **Agent Tool Calling, Memory & RBAC**
+  - Built-in tools for querying tickets (`query_ticket` with owner check), creating tickets (`create_ticket` with enum whitelist), and searching the knowledge base (`search_knowledge_base`).
+  - SSE streaming backed by Java 21 virtual threads, Redis sliding-window memory with MySQL persistence, and automatic rolling summary compression for long sessions.
+  - Lightweight HMAC-SHA256 JWT authentication and RBAC (`ADMIN` / `USER`, department isolation) with built-in demo accounts (`admin/admin123`, `dev/dev123`, `finance/finance123`).
+  - Frontend Markdown output sanitized via DOMPurify against XSS.
 
 ## Architecture
 
@@ -134,6 +137,7 @@ Or run `com.smartdesk.ai.SmartDeskAiApplication` directly in IntelliJ IDEA.
 
 - **Web Console**: `http://localhost:8080`
 - **API Documentation (Knife4j)**: `http://localhost:8080/doc.html`
+- **Prometheus Metrics**: `http://localhost:8080/actuator/prometheus`
 - **RabbitMQ Management**: `http://localhost:15672` (`guest` / `guest`)
 - **Qdrant Dashboard**: `http://localhost:6333/dashboard`
 
@@ -141,20 +145,23 @@ Or run `com.smartdesk.ai.SmartDeskAiApplication` directly in IntelliJ IDEA.
 
 | Method | Path | Description |
 | :--- | :--- | :--- |
+| `POST` | `/api/auth/login` | Login with demo account to obtain JWT (`admin`/`dev`/`finance`) |
 | `POST` | `/api/chat/stream` | SSE streaming chat (supports `AUTO`, `RAG`, `AGENT`, `DIRECT`) |
 | `GET` | `/api/chat/sessions` | List user chat sessions |
+| `POST` | `/api/feedback` | Submit answer upvote/downvote (Bad Case collection) |
 | `POST` | `/api/knowledge/upload` | Upload PDF/MD/TXT document for async indexing |
 | `GET` | `/api/knowledge/documents` | List documents and ingestion status |
-| `GET` | `/api/knowledge/search` | Test hybrid search (Qdrant + MySQL full-text) |
+| `GET` | `/api/knowledge/documents/{docId}/chunks` | Inspect indexed chunks of a document |
+| `GET` | `/api/knowledge/search` | Test department-scoped hybrid search (Qdrant + MySQL full-text) |
 | `GET` | `/api/tickets` | List support tickets |
 | `POST` | `/api/tickets` | Create a support ticket |
-| `GET` | `/api/metrics/overview` | Gateway metrics (TTFT, latency, tokens, fallback rate, audit logs) |
+| `GET` | `/api/metrics/overview` | Gateway metrics (TTFT, latency, cache hit rate, tokens, audit logs, Bad Cases) |
 
 ## Testing & Performance Benchmark
 
 ### Unit Tests & Concurrency Benchmarks (JUnit 5)
 
-Run all unit tests (gateway routing/fallback, Redis+Lua rate limiting, RAG RRF fusion, multi-turn agent orchestration) and Java 21 virtual-thread concurrency benchmarks:
+Run all 28 unit tests (gateway routing/fallback, Redis+Lua rate limiting, RAG RRF fusion & department isolation, multi-turn query rewrite, hot Q&A cache, long-session summary, prompt injection defense, JWT/RBAC, Prometheus counters) and Java 21 virtual-thread concurrency benchmarks:
 
 ```bash
 mvn test

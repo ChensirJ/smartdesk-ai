@@ -25,6 +25,7 @@ public class AiAuditLog {
     private String modelName;
     private String routeReason;
     private Boolean fallbackUsed;
+    private Boolean cacheHit;
     private Integer promptTokens;
     private Integer completionTokens;
     private Long ttftMs;

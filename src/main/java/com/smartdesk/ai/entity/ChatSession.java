@@ -22,6 +22,7 @@ public class ChatSession {
     private String userId;
     private String title;
     private String mode;
+    private String summary;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }
