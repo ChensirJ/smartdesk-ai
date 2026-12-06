@@ -40,17 +40,21 @@ public class QueryTicketTool implements AgentTool {
     @Override
     public String execute(Map<String, Object> arguments, String userId) {
         try {
+            String effectiveUser = (userId == null || userId.isBlank()) ? "demo-user" : userId;
             String ticketNo = arguments == null ? null : (String) arguments.get("ticketNo");
             if (ticketNo != null && !ticketNo.isBlank()) {
                 SupportTicket t = ticketService.findByTicketNo(ticketNo);
-                if (t == null) {
-                    return "未找到工单号 " + ticketNo + "，请核对编号是否正确。";
+                if (t == null || !effectiveUser.equals(t.getUserId())) {
+                    return "未找到您名下的工单 " + ticketNo + "（无权查看他人提交的工单）。";
                 }
                 return objectMapper.writeValueAsString(t);
             }
             String status = arguments == null ? null : (String) arguments.get("status");
-            List<SupportTicket> list = ticketService.listTickets(status);
-            return objectMapper.writeValueAsString(list.stream().limit(5).toList());
+            List<SupportTicket> list = ticketService.listTickets(status).stream()
+                    .filter(t -> effectiveUser.equals(t.getUserId()))
+                    .limit(5)
+                    .toList();
+            return objectMapper.writeValueAsString(list);
         } catch (Exception e) {
             return "查询工单失败: " + e.getMessage();
         }

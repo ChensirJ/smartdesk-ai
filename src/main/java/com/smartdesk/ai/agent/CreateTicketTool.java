@@ -10,10 +10,14 @@ import org.springframework.stereotype.Component;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Component
 @RequiredArgsConstructor
 public class CreateTicketTool implements AgentTool {
+
+    private static final Set<String> ALLOWED_CATEGORIES = Set.of("NETWORK", "ACCESS", "FINANCE_SYS", "IT_SUPPORT");
+    private static final Set<String> ALLOWED_PRIORITIES = Set.of("LOW", "MEDIUM", "HIGH", "URGENT");
 
     private final TicketService ticketService;
     private final ObjectMapper objectMapper;
@@ -46,10 +50,16 @@ public class CreateTicketTool implements AgentTool {
         try {
             TicketCreateRequest req = new TicketCreateRequest();
             req.setUserId(userId);
-            req.setTitle(String.valueOf(arguments.getOrDefault("title", "AI 助手自动创建工单")));
-            req.setDescription(String.valueOf(arguments.getOrDefault("description", "用户通过对话发起工单")));
-            req.setCategory(String.valueOf(arguments.getOrDefault("category", "IT_SUPPORT")));
-            req.setPriority(String.valueOf(arguments.getOrDefault("priority", "MEDIUM")));
+            String title = String.valueOf(arguments.getOrDefault("title", "AI 助手自动创建工单")).trim();
+            String desc = String.valueOf(arguments.getOrDefault("description", "用户通过对话发起工单")).trim();
+            String category = String.valueOf(arguments.getOrDefault("category", "IT_SUPPORT")).trim().toUpperCase();
+            String priority = String.valueOf(arguments.getOrDefault("priority", "MEDIUM")).trim().toUpperCase();
+
+            req.setTitle(title.length() > 100 ? title.substring(0, 100) : title);
+            req.setDescription(desc.length() > 1000 ? desc.substring(0, 1000) : desc);
+            req.setCategory(ALLOWED_CATEGORIES.contains(category) ? category : "IT_SUPPORT");
+            req.setPriority(ALLOWED_PRIORITIES.contains(priority) ? priority : "MEDIUM");
+
             SupportTicket created = ticketService.createTicket(req);
             return "工单创建成功：" + objectMapper.writeValueAsString(created);
         } catch (Exception e) {

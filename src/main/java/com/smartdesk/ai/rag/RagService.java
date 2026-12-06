@@ -1,6 +1,7 @@
 package com.smartdesk.ai.rag;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.smartdesk.ai.common.PromptGuardUtil;
 import com.smartdesk.ai.config.AiProperties;
 import com.smartdesk.ai.config.RabbitMqConfig;
 import com.smartdesk.ai.dto.CitationDto;
@@ -163,12 +164,13 @@ public class RagService {
             return "";
         }
         StringBuilder sb = new StringBuilder();
-        sb.append("以下是检索到的企业知识库参考片段，请优先基于这些事实回答，并在对应句末标注引用编号如 [1]、[2]：\n\n");
+        sb.append("<knowledge_context>\n");
         for (CitationDto c : citations) {
             sb.append("[").append(c.getIndex()).append("] 来源：《")
                     .append(c.getFileName()).append("》第 ").append(c.getPageNumber()).append(" 页\n")
-                    .append(c.getSnippet()).append("\n\n");
+                    .append(PromptGuardUtil.sanitizeRetrievedSnippet(c.getSnippet())).append("\n\n");
         }
+        sb.append("</knowledge_context>");
         return sb.toString();
     }
 
